@@ -38,6 +38,43 @@ log() {
     dlog "$1"
 }
 
+# Canonicalize $1 and $2 ($BUSYBOX readlink -f, so symlinks/"."/".." can't be
+# used to bypass this) and fail unless $1 resolves to a path strictly inside
+# $2 -- never equal to it. Every destructive operation below (rm -rf, the
+# extraction cd target) must pass this against HYBRIDOS_BASE/OFFICIAL_KAOS_BASE
+# before touching anything, so a bad distros.conf resolution can never again
+# reach one of those shared base directories directly (see the 2026-09-17
+# incident this whole guard chain exists because of, in do_restore()/do_remove()
+# below): that incident was caught by a plain string-equality case statement,
+# which this replaces because it misses trailing slashes, ".."/symlinks, and
+# any new base directory added later that the case arms don't yet list.
+require_strict_subdir() {
+    local target="$1" base="$2" rt rb
+    rt=$($BUSYBOX readlink -f "$target" 2>/dev/null)
+    rb=$($BUSYBOX readlink -f "$base" 2>/dev/null)
+    if [ -z "$rt" ] || [ -z "$rb" ]; then
+        log "✗ require_strict_subdir: could not canonicalize '$target' or '$base'"
+        return 1
+    fi
+    if [ "$rt" = "$rb" ]; then
+        log "✗ '$target' resolves to '$rb' itself -- refusing to touch a shared base directory"
+        return 1
+    fi
+    case "$rt" in
+        "$rb"/*) return 0 ;;
+        *)
+            log "✗ '$target' (resolved: $rt) is not inside '$base' (resolved: $rb) -- refusing"
+            return 1
+            ;;
+    esac
+}
+
+# True if $1 is strictly inside EITHER known base directory. Used wherever a
+# path might legitimately resolve under either mode (hybridos or official).
+require_strict_subdir_of_any_base() {
+    require_strict_subdir "$1" "$HYBRIDOS_BASE" || require_strict_subdir "$1" "$OFFICIAL_KAOS_BASE"
+}
+
 install_kali_boot_wrappers() {
     [ "$PROFILE_INSTALL_WRAPPERS" = "1" ] || return 0
     [ -d "$REAL_CHROOT" ] || return 1
@@ -131,16 +168,14 @@ do_restore() {
     # collapse to bare HYBRIDOS_BASE/OFFICIAL_KAOS_BASE (see the matching
     # guard in distros-lib.sh's resolve_distro()), and the "rm -rf $REAL_DIR"
     # below then deleted the entire /data/.stowaway directory -- every
-    # installed distro, not just the one being restored. Belt-and-suspenders:
-    # refuse to touch REAL_DIR here too if it's empty or exactly equal to one
-    # of the base directories a real per-distro path is always a subdirectory
-    # of, regardless of what distros-lib.sh did or didn't catch upstream.
-    case "$REAL_DIR" in
-        ""|"$HYBRIDOS_BASE"|"$HYBRIDOS_BASE/"|"$OFFICIAL_KAOS_BASE"|"$OFFICIAL_KAOS_BASE/")
-            log "✗ REAL_CHROOT resolved to '$REAL_DIR' -- refusing to restore/clean over a stowaway base directory. Register the distro in distros.conf first."
-            exit 1
-            ;;
-    esac
+    # installed distro, not just the one being restored. Hardened 2026-10-14:
+    # require_strict_subdir_of_any_base() replaces the plain string-equality
+    # case statement this used to be, since that missed trailing slashes,
+    # "."/".." segments, and symlinks.
+    require_strict_subdir_of_any_base "$REAL_DIR" || {
+        log "Register the distro in distros.conf first."
+        exit 1
+    }
 
     mkdir -p "$EXTRACT_DIR"
 
@@ -156,12 +191,37 @@ do_restore() {
         for mount in sdcard system vendor dev/dri dev/shm dev/pts dev proc sys; do
             umount -l "$REAL_DIR/$mount" 2>/dev/null
         done
+        # Re-checked immediately before the rm -rf itself, not just once
+        # earlier in the function -- cheap, and this is the one line that
+        # actually matters.
+        require_strict_subdir_of_any_base "$REAL_DIR" || exit 1
         rm -rf "$REAL_DIR"
     fi
 
-    log "Extracting $ARCHIVE to $EXTRACT_DIR..."
+    # Extract into an isolated, uniquely-named staging directory -- NEVER
+    # directly into EXTRACT_DIR (a shared directory that also holds other
+    # distros' rootfs dirs and stowaway metadata like distros.conf/active).
+    # This project's own build-rootfs.sh packages a FLAT tarball
+    # (`tar -cJf ... -C /buildd/rootfs .`, no wrapper directory), so
+    # extracting straight into EXTRACT_DIR dumps etc/, usr/, var/, etc.
+    # directly into it. An earlier version of this function did exactly
+    # that, then tried to relocate everything back out afterward, skipping
+    # entries that matched a distros.conf [section] -- which missed any
+    # directory that ISN'T a currently-registered distro (e.g. a
+    # timestamped backup folder like sailfish.bak.*) and missed every plain
+    # FILE unconditionally (multirom.ini, *.log), so those got swept into
+    # the new distro's rootfs instead of staying put. Staging first removes
+    # the whole category of bug: there is nothing else in there to collide
+    # with, so nothing needs to be guessed at or skipped.
+    STAGING_DIR="${EXTRACT_DIR}/.kaos-restore-staging.$$"
+    require_strict_subdir_of_any_base "$STAGING_DIR" || exit 1
+    rm -rf "$STAGING_DIR"
+    mkdir -p "$STAGING_DIR" || { log "✗ could not create staging dir $STAGING_DIR"; exit 1; }
+    trap 'rm -rf "$STAGING_DIR"' EXIT
+
+    log "Extracting $ARCHIVE to $STAGING_DIR..."
     log "Archive size: $(ls -lh "$ARCHIVE" | awk '{print $5}')"
-    cd "$EXTRACT_DIR"
+    cd "$STAGING_DIR"
 
     # Detect compression and extract via busybox_kaos applets.
     # Use a temp FIFO so we can capture the exit code of the decompressor
@@ -194,17 +254,21 @@ do_restore() {
         exit 1
     fi
 
-    # Find what was extracted — search for any valid rootfs directory
+    # Find what was extracted, searching ONLY inside the staging dir -- never
+    # EXTRACT_DIR itself, which holds other distros and stowaway metadata.
     FOUND_DIR=""
-    # First check the expected distro path
-    if [ -d "$REAL_DIR" ] && { [ -f "$REAL_DIR/etc/os-release" ] || [ -f "$REAL_DIR/etc/debian_version" ]; }; then
-        FOUND_DIR="$REAL_DIR"
+    if [ -f "$STAGING_DIR/etc/os-release" ] || [ -f "$STAGING_DIR/etc/debian_version" ]; then
+        # Flat tarball (no wrapper directory, e.g. this project's own
+        # build-rootfs.sh output, or Alpine minirootfs) -- the staging dir
+        # itself IS the rootfs root. Nothing to relocate: just install the
+        # whole staging dir below.
+        FOUND_DIR="$STAGING_DIR"
     else
         # Search for extracted rootfs directory — prefer candidates matching distro name
         DISTRO_BASE=$(echo "$DISTRO_NAME" | tr '[:upper:]' '[:lower:]')
-        for candidate in "$EXTRACT_DIR"/${DISTRO_BASE}-arm64 "$EXTRACT_DIR"/${DISTRO_BASE}-armhf "$EXTRACT_DIR"/${DISTRO_BASE}-aarch64 \
-                         "$EXTRACT_DIR"/*-arm64 "$EXTRACT_DIR"/*-armhf "$EXTRACT_DIR"/*-aarch64 \
-                         "$EXTRACT_DIR"/chroot "$EXTRACT_DIR"/rootfs "$EXTRACT_DIR"/system; do
+        for candidate in "$STAGING_DIR"/${DISTRO_BASE}-arm64 "$STAGING_DIR"/${DISTRO_BASE}-armhf "$STAGING_DIR"/${DISTRO_BASE}-aarch64 \
+                         "$STAGING_DIR"/*-arm64 "$STAGING_DIR"/*-armhf "$STAGING_DIR"/*-aarch64 \
+                         "$STAGING_DIR"/chroot "$STAGING_DIR"/rootfs "$STAGING_DIR"/system; do
             if [ -d "$candidate" ] && { [ -f "$candidate/etc/os-release" ] || [ -f "$candidate/etc/debian_version" ]; }; then
                 FOUND_DIR="$candidate"
                 break
@@ -212,43 +276,21 @@ do_restore() {
         done
     fi
 
-    # Handle flat tarballs (e.g. Alpine minirootfs) that extract their files
-    # directly into EXTRACT_DIR without a wrapper subdirectory.
-    if [ -z "$FOUND_DIR" ] && { [ -f "$EXTRACT_DIR/etc/os-release" ] || [ -f "$EXTRACT_DIR/etc/debian_version" ]; }; then
-        log "Flat tarball detected — relocating files into $REAL_DIR"
-        mkdir -p "$REAL_DIR"
-        # Move standard rootfs directories into the distro subdir
-        for entry in "$EXTRACT_DIR"/*; do
-            name=$(basename "$entry")
-            # Skip stowaway metadata (distros.conf, active symlink, other distro dirs)
-            case "$name" in
-                distros.conf|active) continue ;;
-            esac
-            # Skip if this entry is another distro's directory
-            if [ -d "$entry" ] && [ -f "$EXTRACT_DIR/distros.conf" ]; then
-                if grep -q "^\[$name\]" "$EXTRACT_DIR/distros.conf" 2>/dev/null; then
-                    continue
-                fi
-            fi
-            # Skip REAL_DIR itself
-            [ "$entry" = "$REAL_DIR" ] && continue
-            mv "$entry" "$REAL_DIR/" 2>/dev/null
-        done
-        FOUND_DIR="$REAL_DIR"
-    fi
-
-    # Rename to match REAL_CHROOT (distros.conf path=) if the archive extracted
-    # under a different name (e.g. kali-arm64 vs kali).
-    if [ -n "$FOUND_DIR" ] && [ "$FOUND_DIR" != "$REAL_DIR" ]; then
-        log "Renaming $FOUND_DIR → $REAL_DIR to match distros.conf path"
-        mv "$FOUND_DIR" "$REAL_DIR" || { log "ERROR: failed to rename extracted dir"; exit 1; }
-        FOUND_DIR="$REAL_DIR"
-    fi
-
     if [ -z "$FOUND_DIR" ]; then
-        log "✗ Extraction failed — no valid chroot directory found"
+        log "✗ Extraction failed — no valid chroot directory found in $STAGING_DIR"
         exit 1
     fi
+
+    # Install: move the identified rootfs root into REAL_DIR (already
+    # cleaned and guarded above). If FOUND_DIR is a subdirectory of the
+    # staging dir rather than the staging dir itself, this also leaves
+    # behind only the staging dir's now-empty husk (plus any stray
+    # top-level files the archive had alongside it), which the EXIT trap
+    # below removes.
+    log "Installing $FOUND_DIR -> $REAL_DIR"
+    mkdir -p "$(dirname "$REAL_DIR")"
+    mv "$FOUND_DIR" "$REAL_DIR" || { log "✗ failed to move extracted rootfs into place"; exit 1; }
+    FOUND_DIR="$REAL_DIR"
 
     log "✓ Chroot extracted to $FOUND_DIR"
     chmod 755 "$FOUND_DIR"
@@ -287,14 +329,9 @@ do_remove() {
     EXTRACT_DIR=$(dirname "$CHROOT_DIR")
     REAL_DIR="${REAL_CHROOT}"
 
-    # Same guard as do_restore() above -- see its comment for the incident
-    # this is defending against.
-    case "$REAL_DIR" in
-        ""|"$HYBRIDOS_BASE"|"$HYBRIDOS_BASE/"|"$OFFICIAL_KAOS_BASE"|"$OFFICIAL_KAOS_BASE/")
-            log "✗ REAL_CHROOT resolved to '$REAL_DIR' -- refusing to remove a stowaway base directory."
-            exit 1
-            ;;
-    esac
+    # Same guard as do_restore() above -- see require_strict_subdir()'s own
+    # comment for the incident this is defending against.
+    require_strict_subdir_of_any_base "$REAL_DIR" || exit 1
 
     # Unmount the mount point but keep the directory
     if grep -qs "$CHROOT_DIR " /proc/mounts; then
@@ -311,6 +348,9 @@ do_remove() {
         for mount in sdcard system vendor dev/dri dev/shm dev/pts dev proc sys; do
             umount -l "$REAL_DIR/$mount" 2>/dev/null
         done
+        # Re-checked immediately before the rm -rf itself -- cheap, and this
+        # is the one line that actually matters.
+        require_strict_subdir_of_any_base "$REAL_DIR" || exit 1
         rm -rf "$REAL_DIR"
     fi
 
