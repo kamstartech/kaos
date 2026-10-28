@@ -378,7 +378,7 @@ Environment=LD_LIBRARY_PATH=/usr/local/mesa-kgsl/lib:/usr/local/mesa-kgsl/lib/dr
 Environment=MESA_DRIVERS_PATH=/usr/local/mesa-kgsl/lib/dri
 Environment=LIBGL_DRIVERS_PATH=/usr/local/mesa-kgsl/lib/dri
 Environment=GBM_BACKENDS_PATH=/usr/local/mesa-kgsl/lib/gbm
-Environment=VK_ICD_FILENAMES=/usr/local/mesa-kgsl/share/vulkan/icd.d/freedreno_icd.json
+Environment=VK_ICD_FILENAMES=/usr/local/mesa-kgsl/share/vulkan/icd.d/freedreno_icd.aarch64.json
 # libseat's default backend probe picks seatd (its socket is up), but seatd
 # then fails trying to open/manage a real VT (tty0) that doesn't exist in
 # this namespace -- confirmed live 2026-08-28: "Could not open tty0 to
@@ -458,6 +458,27 @@ SYSEOF
             # /lib/systemd/system/ version, no merging involved) does work,
             # confirmed live: both services start cleanly and phoc/phosh
             # reach a genuinely stable running state.
+            #
+            # 2026-10-28: that "confirmed live" check was only ever exercised
+            # on Ubuntu/Kali's phosh-only boot (polkit never actually gets
+            # triggered there unless something calls into it -- phoc's
+            # logind backend tolerates it being down). Debian's gnome-core +
+            # gdm3 + accounts-daemon stack genuinely calls it, and polkitd
+            # (122-3 here vs Ubuntu's 124-2ubuntu1.24.04.4 -- close but not
+            # identical) failed immediately with "Error switching to user
+            # polkitd", confirmed via strace: polkitd's own internal
+            # setgroups(0, NULL) got EPERM. Root cause: CapabilityBoundingSet
+            # alone does not survive the User= switch away from root --
+            # without a matching AmbientCapabilities=, Effective/Permitted
+            # are cleared, leaving CAP_SETGID unavailable for polkitd's own
+            # privilege-drop code to use on itself. The systemd-resolved.service
+            # replacement below already pairs AmbientCapabilities= with the
+            # same CapabilityBoundingSet= list; this unit was missing that
+            # pairing. Ubuntu's newer polkitd apparently tolerates the
+            # resulting EPERM; Debian's doesn't, which is why this went
+            # unnoticed until Debian's gdm3/accounts-daemon chain exercised
+            # it. Fix: pair AmbientCapabilities= with CapabilityBoundingSet=
+            # here too, same as systemd-resolved.service already does.
             cat > "$CHROOT/etc/systemd/system/polkit.service" << 'SYSEOF'
 [Unit]
 Description=Authorization Manager
@@ -466,6 +487,7 @@ Documentation=man:polkit(8)
 [Service]
 Type=dbus
 BusName=org.freedesktop.PolicyKit1
+AmbientCapabilities=CAP_SETUID CAP_SETGID
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID
 ExecStart=/usr/lib/polkit-1/polkitd --no-debug
 User=polkitd
