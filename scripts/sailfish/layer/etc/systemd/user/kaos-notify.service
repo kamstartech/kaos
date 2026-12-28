@@ -1,0 +1,9 @@
+[Unit]
+Description=Kaos: Android's notifications in SailfishOS
+After=lipstick.service
+ConditionPathExists=/dev/socket/kaos_notify
+
+[Service]
+ExecStart=/usr/libexec/kaos/kaos-notify
+Restart=always
+RestartSec=5

@@ -21,6 +21,15 @@ LOCAL_SHARED_LIBRARIES  := libcutils libutils liblog libEGL libGLESv2 libbinder 
 LOCAL_CFLAGS            := -Wall -Werror
 include $(BUILD_EXECUTABLE)
 
+# kaos-audio-bridge — plays a distro's sound through Android's audio service.
+include $(CLEAR_VARS)
+LOCAL_MODULE            := kaos-audio-bridge
+LOCAL_MODULE_TAGS       := optional
+LOCAL_SRC_FILES         := kaos-audio-bridge.cpp
+LOCAL_SHARED_LIBRARIES  := libaaudio liblog
+LOCAL_CFLAGS            := -Wall -Werror
+include $(BUILD_EXECUTABLE)
+
 # kaos-display-ctl — CLI to send show/hide/quit to kaos-display-bridge.
 include $(CLEAR_VARS)
 LOCAL_MODULE            := kaos-display-ctl

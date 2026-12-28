@@ -1,0 +1,21 @@
+#!/usr/bin/pulseaudio -nF
+# Beside Android: sound goes to kaos-audio-bridge, never to the sound chip.
+# Same modules as SailfishOS's own file, minus the droid ones and the policy
+# module, which only moves streams between the droid outputs.
+.nofail
+load-module module-keepalive
+load-module module-pipe-sink file=/dev/socket/kaos_audio_out sink_name=sink.primary_output format=s16le rate=48000 channels=2 sink_properties="device.description='Android'"
+load-module module-pipe-source file=/dev/socket/kaos_audio_mic source_name=source.primary_input format=s16le rate=48000 channels=1 source_properties="device.description='Android'"
+load-module module-meego-parameters cache=1 directory=/var/lib/nemo-pulseaudio-parameters use_voice=false
+load-module module-meego-mainvolume virtual_stream=true unmute_delay=600
+load-module module-stream-restore-nemo restore_device=no restore_volume=yes restore_muted=no route_table=/etc/pulse/x-maemo-route.table fallback_table=/etc/pulse/x-maemo-stream-restore.table use_voice=false
+load-module module-match table=/etc/pulse/x-maemo-match.table key=application.name
+load-module module-augment-properties
+load-module module-role-ducking trigger_roles=notification,warning ducking_roles=x-maemo volume=-12dB duck_while_corked=true
+load-module module-native-protocol-unix
+load-module module-always-sink
+load-module module-intended-roles
+load-module module-suspend-on-idle timeout=1
+load-module module-dbus-protocol
+set-default-sink sink.primary_output
+set-default-source source.primary_input

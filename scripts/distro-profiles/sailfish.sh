@@ -19,3 +19,5 @@ PROFILE_PRESERVE_HAL="1"
 PROFILE_INIT_PRIORITY=""
 PROFILE_INSTALL_WRAPPERS="0"
 PROFILE_GFX="none"
+# Beside Android it runs from an overlay; see scripts/sailfish/
+PROFILE_BESIDE="1"

@@ -12,7 +12,7 @@ This is the only place that tracks current state. Details live in the linked pag
 | Ubuntu | Phosh | ✅ Phosh, browser, wake on touch, DNS and SSH work (2026-12-28). Gaps [below](#ubuntu-overlay-gaps) | ❌ Reached Android HAL start, then rebooted ([2026-09-23](handoffs/SESSION_HANDOFF_2026-09-23.md)) |
 | Debian | GNOME | ✅ GNOME on the GPU, with picture, touch, keyboard, DNS and SSH (2026-12-28). Gaps [below](#debian-overlay-gaps) | Not tested |
 | Kali | Phosh | ✅ systemd 262 and Phosh on libhybris work, with keyboard, apps and wake on touch (2026-12-28). Gaps [below](#kali-overlay-gaps) | ❌ Kernel crash in the mount API backport ([2026-09-27](handoffs/SESSION_HANDOFF_2026-09-27.md)). Not retried since the backport was reworked |
-| SailfishOS 5.1.0.11 | Lipstick | Not used | ✅ Screen and touch work (2026-09-26). Per-feature table in the [tracker](exec-plans/tech-debt-tracker.md) |
+| SailfishOS 5.1.0.11 | Lipstick | ✅ Its own systemd and Lipstick, with touch, keyboard, browser, internet, speaker and microphone (2026-12-28). Gaps [below](#sailfishos-overlay-gaps) | ✅ Still boots and works after the overlay work (2026-12-28, checked by the user). `droid-bootctl` and `bluebinder` fail to start, as on 2026-12-27. Per-feature table in the [tracker](exec-plans/tech-debt-tracker.md) |
 | Droidian, Ubuntu Touch | | | In progress, TRD-042 and TRD-043 in the [tracker](exec-plans/tech-debt-tracker.md) |
 
 ### Kali overlay gaps
@@ -39,15 +39,30 @@ GNOME draws through Mesa (zink on KGSL), about 32 frames per second while scroll
 - The screen can't be locked, because GNOME's lock needs `gdm3`.
 - GNOME shows an orange "screen sharing" badge. Tapping its X stops the picture until the relay restarts, 2 to 3 seconds later.
 
+### SailfishOS overlay gaps
+
+It runs as a layer over the installed copy, which is never written ([plan](exec-plans/active/sailfish-beside-android.md)).
+
+- No camera, calls, messages, Bluetooth or Wi-Fi control. Android keeps all of those.
+- Android's notifications arrive in SailfishOS when forwarding is on in the Kaos app. One test notification arrived; removing it from the Android side is untested.
+- The lock screen is always unlocked; Android's lock protects it. SSH is off.
+- The top menu opens and its brightness slider sets Android's brightness. Its Wi-Fi, Bluetooth, airplane mode and location tiles can't change anything, because Android owns those.
+- The picture stays upright when Android rotates.
+- After a two-second sleep the picture and touch link came back by themselves (from the logs, 2026-12-28). A long sleep is not tested.
+- Files changed beside Android are separate from the cold-boot ones, and hide later updates to the same files.
+
 ## Next steps
 
-1. **Kali.** Build and flash the `mount_setattr()` kernel change, then try a cold boot with libhybris graphics.
-2. **Ubuntu cold boot.** Crash after HAL start, WLAN and graphics.
+1. **SailfishOS.** Test a long sleep and how sound sounds. Camera waits for TRD-038.
+2. **Kali.** Build and flash the `mount_setattr()` kernel change, then try a cold boot with libhybris graphics.
+3. **Ubuntu cold boot.** Crash after HAL start, WLAN and graphics.
 
 ## Waiting on a build
 
 | Change | State | As of |
 |---|---|---|
+| `kaos-service`: process ID limit locked at 65535 for every distro | Pushed to the phone's `/system`, not in a ROM build. Checked with Kali and SailfishOS | 2026-12-28 |
+| SailfishOS beside Android: `kaos-service`, `kaos-audio-bridge`, distro profile, `PhoshApp` (which also hides the picture when you press Back, for every distro) | Built and pushed to the phone's `/system`, not in a ROM build. The layer is installed by `scripts/sailfish/deploy.sh`, which no ROM build runs | 2026-12-28 |
 | Kernel: mount propagation in `mount_setattr()` | Source only, not compiled | 2026-12-28 |
 | `kaos-ui-capture`: wake on touch, no hang when the screen turns off mid-copy | On the phone's Kali and Ubuntu, not in any rootfs image | 2026-12-28 |
 | `build-rootfs.sh`: fill `defaultuser`'s empty `.profile` and missing `.bashrc` | Source only, needs a rootfs build. The phone's Kali was fixed by hand | 2026-12-28 |
@@ -69,4 +84,5 @@ GNOME draws through Mesa (zink on KGSL), about 32 frames per second while scroll
 | SELinux | Permissive, forced in `system/core/init/selinux.cpp` ([notes](references/SELINUX_NOTES.md)) |
 | LibHybris | All 6 layers are built and packaged by `kaos/kaos.mk`. Camera opens but gives no frames (TRD-038) |
 | systemd on 4.9 | Works as namespace PID 1 since the kernel fixes of [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
+| Bluetooth | Android's Bluetooth app keeps crashing, from seconds after the 2026-12-28 08:50 boot and before SailfishOS ran. Cause unknown |
 | `kaos-chroot-install` | Not trusted for restores; use the [manual method](handoffs/SESSION_HANDOFF_2026-11-06.md) |

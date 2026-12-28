@@ -51,6 +51,7 @@ PRODUCT_PACKAGES += \
     kaos-touch-input \
     unshare_kaos \
     kaos-display-bridge \
+    kaos-audio-bridge \
     kaos-display-ctl
 
 # LibHybris compat layers (external/libhybris/compat/*/Android.mk). All six

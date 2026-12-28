@@ -1,0 +1,12 @@
+# Sourced by ns-entry.sh just before SailfishOS's systemd starts beside Android
+# No display, terminals or sound hardware: Android drives those
+rm -rf /dev/dri /dev/tty0 /dev/tty1 /dev/tty7 /dev/snd
+umount -l /mnt/android-dev-snd 2>/dev/null
+# Only the private cgroup tree under /sys stays writable
+mount -o remount,ro,bind /sys && log "/sys is read-only"
+mount --bind /proc/sys /proc/sys && mount -o remount,ro,bind /proc/sys && log "/proc/sys is read-only"
+# systemd's own messages go here until the journal is up; Android's kernel log is left alone
+: > /run/kaos-systemd.log && ln -sf /run/kaos-systemd.log /dev/kmsg
+export SYSTEMD_LOG_TARGET=journal-or-kmsg
+# Rights over the network, clock and modules are dropped for everything inside
+INIT_WRAPPER=/usr/libexec/kaos/kaos-dropcaps

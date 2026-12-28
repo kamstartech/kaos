@@ -126,6 +126,12 @@ adb push /tmp/ld.config.txt /mnt/vendor/persist/ld.config.txt
 | `226/NAMESPACE` | Mount sandboxing failed | Fixed in the kernel, [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
 | `243/CREDENTIALS` | Credential setup failed (Kali, systemd 262) | Fixed by the kernel's `openat2()` and mount API changes (2026-12-27) |
 
+## Android Sound Stops While or After a Distro Runs
+
+Check `cat /proc/sys/kernel/pid_max`. Above 65535, Android's 32-bit services can freeze, and `dumpsys media.audio_flinger` shows `Blocked in write: yes`. Debian and Kali raise it through `50-pid-max.conf`.
+
+`kaos-service` has locked the limit since 2026-12-28. To recover, `echo 65535 > /proc/sys/kernel/pid_max`, then restart `android.hardware.audio.service` and `audioserver`. Don't run `debuggerd` on a 32-bit service first; it starts an endless chain of crash dumps.
+
 ## GNOME Is Black or Has Missing Parts
 Debian's GNOME needs all of these, set up by `kaos-service` and `build-mesa-kgsl-chroot.sh`:
 - **Black picture:** Mesa must be built with `MESA_GLVND=enabled`. mutter uses libglvnd's `libGL`, whose calls go nowhere with a non-glvnd `libEGL`.

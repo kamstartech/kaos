@@ -1,0 +1,14 @@
+[Unit]
+Description=Kaos stand-in for mce, devicelock and dsme beside Android
+Requires=dbus.service
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=com.nokia.mce
+ExecStart=/usr/libexec/kaos/kaos-mce
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

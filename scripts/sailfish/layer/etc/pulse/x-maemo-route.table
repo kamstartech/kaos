@@ -1,0 +1,4 @@
+# Beside Android, Android's volume alone sets the loudness
+sink-input-by-media-role:x-maemo 0
+sink-input-by-media-role:phone 0
+sink-input-by-media-role:voip 0

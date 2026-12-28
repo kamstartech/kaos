@@ -39,7 +39,7 @@ distro_manifest
 # unshare/chroot below) inherits the distro's declared boot behavior.
 export PROFILE_MOUNTS_HOST PROFILE_UI PROFILE_KAOS_INIT PROFILE_MASK_EXTRA \
        PROFILE_PRESERVE_HAL PROFILE_INIT_PRIORITY PROFILE_INSTALL_WRAPPERS \
-       PROFILE_HALIUM
+       PROFILE_HALIUM PROFILE_BESIDE
 set -- $_REMAINING_ARGS
 
 # === Configuration (resolved by distros-lib) ===
@@ -58,8 +58,20 @@ rootfs_ready() {
     return 1
 }
 
+# Beside Android, SailfishOS runs from an overlay so its installed files, which cold boot uses, are never written
+BRIGHTNESS_PID_FILE="/data/local/tmp/brightness-relay.pid"
+NOTIFY_PIPE="/dev/socket/kaos_notify"
+BESIDE_GID=100000
+BRIGHTNESS_PIPE="/dev/socket/kaos_brightness"
+AUDIO_BRIDGE_PID_FILE="/data/local/tmp/audio-bridge.pid"
+BESIDE_TOP="/data/.stowaway/.beside/$DISTRO_NAME"
+beside_layer_ready() {
+    [ "$PROFILE_BESIDE" = "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && [ -x "$BESIDE_TOP/layer/usr/libexec/kaos/beside-setup" ]
+}
+
 # gfx=hwcomposer needs a rootfs that ships libhybris and the TLS shim; otherwise Mesa is used
 hybris_gfx_ready() {
+    beside_layer_ready && return 0
     [ "$PROFILE_GFX" = "hwcomposer" ] || return 1
     [ -e "$REAL_CHROOT/usr/lib/hybris/libEGL.so.1" ] && \
         [ -e "$REAL_CHROOT/usr/local/lib/kaos-tls-padding.so" ] && return 0
@@ -89,7 +101,14 @@ do_mounts() {
 
     # 1. Base Chroot — bind mount (official NH) or distro_mount (HybridOS)
     if ! grep -qs "$CHROOT " /proc/mounts; then
-        if [ "$DISTRO_MODE" = "hybridos" ]; then
+        if beside_layer_ready; then
+            mkdir -p "$BESIDE_TOP/upper" "$BESIDE_TOP/work"
+            runcon u:r:su:s0 mount -t overlay overlay -o "lowerdir=$BESIDE_TOP/layer:$REAL_CHROOT,upperdir=$BESIDE_TOP/upper,workdir=$BESIDE_TOP/work" "$CHROOT" || {
+                log "ERROR: could not mount the ${DISTRO_NAME} overlay"
+                return 1
+            }
+            log "Overlay mounted; $REAL_CHROOT stays unchanged"
+        elif [ "$DISTRO_MODE" = "hybridos" ]; then
             distro_mount
         else
             runcon u:r:su:s0 mount -o bind "$REAL_CHROOT" "$CHROOT"
@@ -162,7 +181,7 @@ do_mounts() {
     # PROFILE_MOUNTS_HOST (sailfish: firmware/system_root/linkerconfig/
     # configfs/droid-hal). Non-empty only for a profile that declares them,
     # so generic/kali/droidian/UT take the empty fast path unconditionally.
-    if [ -n "$PROFILE_MOUNTS_HOST" ]; then
+    if [ -n "$PROFILE_MOUNTS_HOST" ] && ! beside_layer_ready; then
         log "Profile ${DISTRO_NAME} — mounting firmware paths"
         for fw in $PROFILE_MOUNTS_HOST; do
             if [ -d "/$fw" ]; then
@@ -297,6 +316,12 @@ start_namespace() {
     # Verify the real rootfs exists and looks usable before mounting anything.
     if ! rootfs_ready; then
         log "Chroot not ready at $REAL_CHROOT. Please install or repair it first."
+        return 1
+    fi
+
+    # Without its layer SailfishOS would start Android's hardware services a second time
+    if [ "$PROFILE_BESIDE" = "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && ! beside_layer_ready; then
+        log "ERROR: ${DISTRO_NAME} has no beside-Android files; run kaos/scripts/sailfish/deploy.sh first."
         return 1
     fi
 
@@ -1410,6 +1435,9 @@ log "PID=$$ starting namespace entry"
 # but they need /proc at minimum to function.
 
 mount -t proc proc /proc 2>/dev/null
+# Android's 32-bit services (sound among them) deadlock on process IDs over 65535, so distros must not raise this
+echo 65535 > /proc/sys/kernel/pid_max
+mount --bind /proc/sys/kernel/pid_max /proc/sys/kernel/pid_max && mount -o remount,ro,bind /proc/sys/kernel/pid_max || log "WARNING: could not lock pid_max"
 mount -t sysfs sys /sys 2>/dev/null
 
 # Some mount(8) implementations (confirmed live 2026-08-27: toybox's, at
@@ -1810,6 +1838,10 @@ else
     log "Masked all hardware services for Android coexistence"
 fi
 
+# Distro-specific setup shipped by a beside-Android layer
+INIT_WRAPPER=""
+[ -r /usr/libexec/kaos/beside-setup ] && . /usr/libexec/kaos/beside-setup
+
 # --- Phase 5: Choose init ---
 # Check if /sbin/init is a systemd symlink
 INIT_IS_SYSTEMD=0
@@ -1929,7 +1961,7 @@ log "Selected init: $INIT"
 touch /etc/kaos-overlay-active 2>/dev/null
 
 # --- Phase 6: Exec init ---
-exec $INIT 2>> $LOG
+exec $INIT_WRAPPER $INIT 2>> $LOG
 NSEOF
     chmod +x "$CHROOT/usr/local/sbin/ns-entry.sh"
 
@@ -1980,6 +2012,22 @@ NSEOF
     # own wf-recorder pipeline for the non-systemd fallback). In
     # LINUX_DIRECT_MODE phoc owns /dev/dri directly and nothing captures/
     # relays frames, so it would sit idle; skip starting it there.
+    # Sound goes through Android's audio service; only distros run from a layer use it so far
+    if beside_layer_ready; then
+        rm -f "$BRIGHTNESS_PIPE"; mkfifo -m 666 "$BRIGHTNESS_PIPE"
+        # Only numbers from 0 to 1 are accepted; anything else is ignored
+        ( while read -r level; do
+            case "$level" in 0.[0-9]*|1.0000) case "$level" in *[!0-9.]*) ;; *) cmd display set-brightness "$level" ;; esac ;; esac
+          done <> "$BRIGHTNESS_PIPE" ) > /dev/null 2>&1 &
+        echo $! > "$BRIGHTNESS_PID_FILE"
+        # Notifications are private: only the Kaos app can write them and only the distro's user can read them
+        rm -f "$NOTIFY_PIPE"
+        APP_UID=$(stat -c %u /data/data/com.kaos.phosh 2>/dev/null) && mkfifo -m 240 "$NOTIFY_PIPE" && chown "$APP_UID:$BESIDE_GID" "$NOTIFY_PIPE" && chmod 240 "$NOTIFY_PIPE"
+    fi
+    if beside_layer_ready && [ -x /system/bin/kaos-audio-bridge ]; then
+        runcon u:r:su:s0 /system/bin/kaos-audio-bridge > /dev/null 2>&1 &
+        echo $! > "$AUDIO_BRIDGE_PID_FILE"
+    fi
     if [ "$LINUX_MODE" != "1" ]; then
         runcon u:r:su:s0 /system/bin/kaos-display-bridge > "$CHROOT/var/log/kaos-display-bridge.log" 2>&1 &
         echo $! > "$DISPLAY_BRIDGE_PID_FILE"
@@ -2023,6 +2071,15 @@ teardown_all() {
     if [ -f "$INPUT_PID_FILE" ]; then
         kill -9 $(cat "$INPUT_PID_FILE") 2>/dev/null
         rm "$INPUT_PID_FILE"
+    fi
+
+    if [ -f "$BRIGHTNESS_PID_FILE" ]; then
+        kill -9 $(cat "$BRIGHTNESS_PID_FILE") 2>/dev/null
+        rm -f "$BRIGHTNESS_PID_FILE" "$BRIGHTNESS_PIPE" "$NOTIFY_PIPE"
+    fi
+    if [ -f "$AUDIO_BRIDGE_PID_FILE" ]; then
+        kill -9 $(cat "$AUDIO_BRIDGE_PID_FILE") 2>/dev/null
+        rm -f "$AUDIO_BRIDGE_PID_FILE" /dev/socket/kaos_audio_out /dev/socket/kaos_audio_mic
     fi
 
     # Kill Display Bridge (sends CMD_QUIT first so it unlinks its sockets

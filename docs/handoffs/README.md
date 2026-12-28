@@ -4,6 +4,7 @@ Newest first. Read the latest, then [STATUS](../STATUS.md).
 
 | Date | Topic |
 |---|---|
+| [2026-12-28](SESSION_HANDOFF_2026-12-28.md) | Kali on libhybris, Debian GNOME on the GPU, Mesa leak fix, new repos, SailfishOS beside Android, process ID limit fix |
 | [2026-11-06](SESSION_HANDOFF_2026-11-06.md) | Debian GNOME and mesa-kgsl, new rootfs images, Kali systemd 262 failure |
 | [2026-09-27](SESSION_HANDOFF_2026-09-27.md) | Kali cold-boot kernel crash in `fs/namespace.c` |
 | [2026-09-23](SESSION_HANDOFF_2026-09-23.md) | Ubuntu cold boot: WLAN, graphics, overlay conflict |
