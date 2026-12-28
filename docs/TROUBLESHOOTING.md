@@ -124,7 +124,7 @@ adb push /tmp/ld.config.txt /mnt/vendor/persist/ld.config.txt
 | Exit status | Meaning | Where to look |
 |---|---|---|
 | `226/NAMESPACE` | Mount sandboxing failed | Fixed in the kernel, [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
-| `243/CREDENTIALS` | Credential setup failed (Kali, systemd 262) | Open, see [STATUS](STATUS.md) |
+| `243/CREDENTIALS` | Credential setup failed (Kali, systemd 262) | Fixed by the kernel's `openat2()` and mount API changes (2026-12-27) |
 
 ## SailfishOS Cold Boot Validation
 ```bash
