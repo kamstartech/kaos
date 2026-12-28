@@ -255,6 +255,11 @@ do_detect() {
 # none is running. Namespace PID files are kaos-<distro>.pid; the helper
 # daemon PID files (kaos-input.pid, kaos-display-bridge.pid) are global and
 # deliberately excluded.
+# PID files outlive reboots, so also check the PID wasn't reused by another program
+namespace_alive() {
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null && grep -qa unshare_kaos "/proc/$1/cmdline" 2>/dev/null
+}
+
 running_namespace() {
     for _pf in /data/local/tmp/kaos-*.pid; do
         [ -f "$_pf" ] || continue
@@ -262,8 +267,7 @@ running_namespace() {
             *kaos-input.pid|*kaos-display-bridge.pid) continue ;;
         esac
         _pid=$(cat "$_pf" 2>/dev/null)
-        [ -n "$_pid" ] || continue
-        if kill -0 "$_pid" 2>/dev/null; then
+        if namespace_alive "$_pid"; then
             _d=$(basename "$_pf" .pid); _d=${_d#kaos-}
             echo "$_d $_pid"
             return 0
@@ -353,6 +357,13 @@ start_namespace() {
             # gnome-shell here is not launched directly by this script as a
             # bespoke unit, so there is no single service's Environment= list
             # to attach this to.
+            # App sandboxes (WebKitGTK) can see /usr/local/share but not $DEV_MESA_KGSL/share
+            if [ -f "$CHROOT$DEV_MESA_KGSL/share/vulkan/icd.d/freedreno_icd.aarch64.json" ]; then
+                mkdir -p "$CHROOT/usr/local/share/kaos"
+                cp "$CHROOT$DEV_MESA_KGSL/share/vulkan/icd.d/freedreno_icd.aarch64.json" "$CHROOT/usr/local/share/kaos/freedreno_icd.json"
+                chmod 644 "$CHROOT/usr/local/share/kaos/freedreno_icd.json"
+            fi
+
             IS_GNOME=0
             [ "$PROFILE_UI" = "gnome" ] && IS_GNOME=1
 
@@ -369,7 +380,7 @@ LD_LIBRARY_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib:${DEV_MESA_KGSL:-/usr
 MESA_DRIVERS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/dri
 LIBGL_DRIVERS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/dri
 GBM_BACKENDS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/gbm
-VK_ICD_FILENAMES=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/share/vulkan/icd.d/freedreno_icd.aarch64.json
+VK_ICD_FILENAMES=/usr/local/share/kaos/freedreno_icd.json
 ENVEOF
                 # environment.d is parsed by the per-user systemd generator, which can't read root-only files
                 chmod 644 "$CHROOT/etc/environment.d/90-kaos-mesa-kgsl.conf"
@@ -436,7 +447,7 @@ Environment=LD_LIBRARY_PATH=/usr/local/mesa-kgsl/lib:/usr/local/mesa-kgsl/lib/dr
 Environment=MESA_DRIVERS_PATH=/usr/local/mesa-kgsl/lib/dri
 Environment=LIBGL_DRIVERS_PATH=/usr/local/mesa-kgsl/lib/dri
 Environment=GBM_BACKENDS_PATH=/usr/local/mesa-kgsl/lib/gbm
-Environment=VK_ICD_FILENAMES=/usr/local/mesa-kgsl/share/vulkan/icd.d/freedreno_icd.aarch64.json
+Environment=VK_ICD_FILENAMES=/usr/local/share/kaos/freedreno_icd.json
 # libseat's default backend probe picks seatd (its socket is up), but seatd
 # then fails trying to open/manage a real VT (tty0) that doesn't exist in
 # this namespace -- confirmed live 2026-08-28: "Could not open tty0 to
@@ -1960,7 +1971,7 @@ kill_namespace_tree() {
     local TARGET_PID
     [ -f "$PID_FILE" ] || return 0
     TARGET_PID=$(cat "$PID_FILE")
-    if kill -0 "$TARGET_PID" 2>/dev/null; then
+    if namespace_alive "$TARGET_PID"; then
         NS_INIT_PID=$(cat "/proc/$TARGET_PID/task/$TARGET_PID/children" 2>/dev/null | awk '{print $1}')
         if [ -n "$NS_INIT_PID" ]; then
             log "Killing namespace PID 1 (host PID $NS_INIT_PID) to tear down the whole namespace..."
@@ -1989,7 +2000,7 @@ stop_namespace() {
 
 # === Show Status ===
 show_status() {
-    if [ -f "$PID_FILE" ] && kill -0 $(cat "$PID_FILE") 2>/dev/null; then
+    if [ -f "$PID_FILE" ] && namespace_alive "$(cat "$PID_FILE")"; then
         echo "Active (PID $(cat $PID_FILE))"
     elif _ns=$(running_namespace); then
         _ns_distro=${_ns%% *}; _ns_pid=${_ns##* }
