@@ -126,6 +126,14 @@ adb push /tmp/ld.config.txt /mnt/vendor/persist/ld.config.txt
 | `226/NAMESPACE` | Mount sandboxing failed | Fixed in the kernel, [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
 | `243/CREDENTIALS` | Credential setup failed (Kali, systemd 262) | Fixed by the kernel's `openat2()` and mount API changes (2026-12-27) |
 
+## GNOME Is Black or Has Missing Parts
+Debian's GNOME needs all of these, set up by `kaos-service` and `build-mesa-kgsl-chroot.sh`:
+- **Black picture:** Mesa must be built with `MESA_GLVND=enabled`. mutter uses libglvnd's `libGL`, whose calls go nowhere with a non-glvnd `libEGL`.
+- **Blank frames, missing shadows or thumbnails:** `ZINK_DEBUG=sync`. `noreorder` is not enough.
+- **Missing cells in Firefox pages:** `TU_DEBUG=sysmem`.
+- **Is it really the GPU?** `llvmpipe` threads in `gnome-shell` mean it is drawing on the CPU.
+- **No picture:** check `journalctl -u kaos-gnome -u kaos-ui-stream` inside the distro. Set `KAOS_TIMING=1` on `kaos-ui-stream` to log frames per second.
+
 ## SailfishOS Cold Boot Validation
 ```bash
 # Boot into SailfishOS (from Android)
