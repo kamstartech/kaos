@@ -5,9 +5,9 @@
 # not phosh/phoc -- kaos-service's systemd branch must skip the
 # phosh.service.d/kaos-ui-stream.service/phoc.ini setup for this distro
 # and instead wire mutter's own GPU environment (mesa-kgsl, see
-# kaos-service's PROFILE_UI="gnome" branch). The screen-capture side
-# (kaos-ui-capture only speaks wlr-screencopy, which mutter doesn't
-# implement) is a separate, still-open gap -- not handled by this profile.
+# kaos-service's PROFILE_UI="gnome" branch). Beside Android that branch also
+# runs the session headless without gdm, and kaos-gnome-capture.c (installed
+# as kaos-ui-capture) relays its picture and touch.
 
 PROFILE_MOUNTS_HOST=""
 PROFILE_UI="gnome"

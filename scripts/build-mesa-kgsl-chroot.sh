@@ -35,6 +35,8 @@
 set -e
 
 MESA_PREFIX="/usr/local/mesa-kgsl"
+# GNOME needs "enabled": mutter links libglvnd's libGL, which can't drive a non-glvnd libEGL (black screen)
+MESA_GLVND="${MESA_GLVND:-disabled}"
 
 # python3-mako/python3-yaml: Mesa's own codegen (NIR opcodes, Vulkan
 # entrypoints, etc.) requires both; python3-yaml is a Mesa 25.x-specific
@@ -49,6 +51,7 @@ MESA_PREFIX="/usr/local/mesa-kgsl"
 apt-get install -y \
     python3-mako python3-yaml libexpat1-dev zlib1g-dev libzstd-dev \
     libwayland-egl-backend-dev
+[ "$MESA_GLVND" = "enabled" ] && apt-get install -y libglvnd-dev
 
 cd /usr/src/mesa-kgsl
 
@@ -97,6 +100,6 @@ meson setup build \
     -Dllvm=disabled \
     -Dgles1=disabled \
     -Dgles2=enabled \
-    -Dglvnd=disabled
+    -Dglvnd="$MESA_GLVND"
 ninja -C build
 ninja -C build install

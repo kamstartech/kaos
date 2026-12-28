@@ -381,9 +381,114 @@ MESA_DRIVERS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/dri
 LIBGL_DRIVERS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/dri
 GBM_BACKENDS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/gbm
 VK_ICD_FILENAMES=/usr/local/share/kaos/freedreno_icd.json
+ZINK_DEBUG=sync
+TU_DEBUG=sysmem
 ENVEOF
+                # A glvnd Mesa build is found through its vendor file
+                if [ -f "$CHROOT$DEV_MESA_KGSL/share/glvnd/egl_vendor.d/50_mesa.json" ]; then
+                    cp "$CHROOT$DEV_MESA_KGSL/share/glvnd/egl_vendor.d/50_mesa.json" "$CHROOT/usr/local/share/kaos/egl_mesa.json"
+                    chmod 644 "$CHROOT/usr/local/share/kaos/egl_mesa.json"
+                    echo "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/local/share/kaos/egl_mesa.json" >> "$CHROOT/etc/environment.d/90-kaos-mesa-kgsl.conf"
+                fi
                 # environment.d is parsed by the per-user systemd generator, which can't read root-only files
                 chmod 644 "$CHROOT/etc/environment.d/90-kaos-mesa-kgsl.conf"
+
+                # Beside Android gdm can't take the display, so run the session headless and relay its picture
+                SD="$CHROOT/etc/systemd/system"
+                SHELL_DROPIN="$CHROOT/etc/systemd/user/org.gnome.Shell@wayland.service.d"
+                if [ "$(getprop persist.kaos.linux_mode)" != "1" ] && [ -x "$CHROOT/usr/local/bin/kaos-ui-capture" ]; then
+                    DISPLAY_SIZE=$(wm size 2>/dev/null | sed -n 's/.*Physical size: *//p')
+                    [ -n "$DISPLAY_SIZE" ] || DISPLAY_SIZE="$DEV_DISPLAY_SIZE"
+                    mkdir -p "$SHELL_DROPIN" "$SD/graphical.target.wants" "$SD/kaos-gnome.service.wants"
+                    cat > "$SHELL_DROPIN/kaos.conf" << GNOMEEOF
+[Service]
+ExecStart=
+ExecStart=/usr/bin/gnome-shell --headless --virtual-monitor $DISPLAY_SIZE
+GNOMEEOF
+                    # Default only: a scale picked in Settings goes to ~/.config/monitors.xml and wins
+                    if [ ! -f "$CHROOT/etc/xdg/monitors.xml" ]; then
+                        cat > "$CHROOT/etc/xdg/monitors.xml" << GNOMEEOF
+<monitors version="2">
+  <configuration>
+    <logicalmonitor>
+      <x>0</x>
+      <y>0</y>
+      <scale>2</scale>
+      <primary>yes</primary>
+      <monitor>
+        <monitorspec>
+          <connector>Meta-0</connector>
+          <vendor>MetaVendor</vendor>
+          <product>MetaVirtualMonitor</product>
+          <serial>0x00</serial>
+        </monitorspec>
+        <mode>
+          <width>${DISPLAY_SIZE%x*}</width>
+          <height>${DISPLAY_SIZE#*x}</height>
+          <rate>60.000</rate>
+        </mode>
+      </monitor>
+    </logicalmonitor>
+  </configuration>
+</monitors>
+GNOMEEOF
+                        chmod 644 "$CHROOT/etc/xdg/monitors.xml"
+                    fi
+                    # Defaults only, a user's own settings win; the service runs "dconf update"
+                    if [ ! -f "$CHROOT/etc/dconf/profile/user" ]; then
+                        mkdir -p "$CHROOT/etc/dconf/profile"
+                        printf 'user-db:user\nsystem-db:kaos\n' > "$CHROOT/etc/dconf/profile/user"
+                    fi
+                    mkdir -p "$CHROOT/etc/dconf/db/kaos.d"
+                    printf '[org/gnome/desktop/a11y/applications]\nscreen-keyboard-enabled=true\n' > "$CHROOT/etc/dconf/db/kaos.d/00-kaos"
+                    chmod 755 "$CHROOT/etc/dconf/profile" "$CHROOT/etc/dconf/db/kaos.d"
+                    chmod 644 "$CHROOT/etc/dconf/profile/user" "$CHROOT/etc/dconf/db/kaos.d/00-kaos"
+                    cat > "$SD/kaos-gnome.service" << 'GNOMEEOF'
+[Unit]
+Description=GNOME session beside Android (headless)
+Conflicts=getty@tty1.service
+After=systemd-user-sessions.service dbus.socket systemd-logind.service
+Wants=dbus.socket
+
+[Service]
+User=1000
+PAMName=login
+WorkingDirectory=~
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_SESSION_CLASS=user
+# Without a seat polkit asks for a password for things a local user may do
+Environment=XDG_SEAT=seat0 XDG_VTNR=1
+Environment=XDG_SESSION_DESKTOP=gnome
+Environment=XDG_CURRENT_DESKTOP=GNOME
+Environment=LANG=C.UTF-8
+ExecStartPre=-+/usr/bin/dconf update
+ExecStart=/usr/bin/gnome-session --session=gnome
+Restart=always
+RestartSec=5
+GNOMEEOF
+                    cat > "$SD/kaos-ui-stream.service" << 'GNOMEEOF'
+[Unit]
+Description=Kaos UI frame relay (GNOME ScreenCast -> kaos-display-bridge)
+After=kaos-gnome.service
+BindsTo=kaos-gnome.service
+StartLimitIntervalSec=0
+
+[Service]
+User=1000
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+ExecStart=/usr/local/bin/kaos-ui-capture
+Restart=on-failure
+RestartSec=2
+GNOMEEOF
+                    ln -sf /dev/null "$SD/gdm3.service"
+                    ln -sf /etc/systemd/system/kaos-gnome.service "$SD/graphical.target.wants/kaos-gnome.service"
+                    ln -sf /etc/systemd/system/kaos-ui-stream.service "$SD/kaos-gnome.service.wants/kaos-ui-stream.service"
+                    log "GNOME runs headless at $DISPLAY_SIZE (overlay mode)"
+                else
+                    rm -f "$SHELL_DROPIN/kaos.conf" "$SD/graphical.target.wants/kaos-gnome.service"
+                    [ "$(readlink "$SD/gdm3.service")" = "/dev/null" ] && rm -f "$SD/gdm3.service"
+                fi
             else
             # Create phosh.service drop-in with HybridOS environment
             mkdir -p "$CHROOT/etc/systemd/system/phosh.service.d"
