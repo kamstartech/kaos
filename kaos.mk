@@ -147,7 +147,7 @@ PRODUCT_COPY_FILES += \
 
 # Null composer HAL (kaos/hal/hwcomposer-null/). Disabled 2026-08-01 in favor
 # of masking surfaceflinger entirely for SailfishOS/Ubuntu Touch (matching
-# real upstream Halium's own approach, kaos/REAL_HALIUM_VOLD_FBE_FINDINGS.md
+# real upstream Halium's own approach, kaos/docs/references/REAL_HALIUM_VOLD_FBE_FINDINGS.md
 # Evidence E) -- re-enabled 2026-08-21 for Droidian specifically, whose phoc
 # compositor does a real hwservicemanager lookup for
 # android.hardware.graphics.composer@2.3::IComposer/default and fatal-aborts

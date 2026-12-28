@@ -25,3 +25,6 @@ kaos-term/
 
 # build-distro.sh's own build-duration history
 scripts/.build-times.log
+
+# Generated 2.6 MB tree snapshot, local only
+docs/archive/PERSEUS_MAP.md
