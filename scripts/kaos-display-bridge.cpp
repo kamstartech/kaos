@@ -478,6 +478,12 @@ struct TouchForwarder {
         }
     }
 
+    // Tap the left edge, where nothing reacts, so Phosh switches its idle screen back on
+    void wake() {
+        send_packet(0, MAX_SLOTS, 0, display_h / 2);
+        send_packet(1, MAX_SLOTS, 0, display_h / 2);
+    }
+
     void release_all() {
         for (int i = 0; i < MAX_SLOTS; i++) {
             if (slots[i].id >= 0) {
@@ -683,6 +689,7 @@ int main() {
 
     TouchForwarder touch;
     bool visible = false;
+    double last_frame_ms = 0.0;
     // Define the PhoneWindowManager routing flag up front so the property
     // is always present (default: not shown).
     property_set("sys.kaos.display_shown", "0");
@@ -706,6 +713,11 @@ int main() {
                     property_set("sys.kaos.display_shown", "1");
                     touch.enable(display_width, display_height);
                     LOGI("Surface SHOWN");
+                    // No recent frame means Phosh's screen is off; when it is on, a tap could hit something
+                    if (now_ms() - last_frame_ms > 500.0) {
+                        LOGI("No recent frames, waking Phosh");
+                        touch.wake();
+                    }
                 }
                 break;
             case CMD_HIDE:
@@ -840,6 +852,7 @@ int main() {
                     frame_conn_fd = -1;
                 } else {
                     double t_rx = now_ms();
+                    last_frame_ms = t_rx;
                     if (timing) {
                         if (t_last_rx > 0) { rx_period_sum += t_rx - t_last_rx; rx_timed++; }
                         t_last_rx = t_rx;

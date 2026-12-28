@@ -17,7 +17,7 @@
 # Variable contract:
 #   PROFILE_MOUNTS_HOST     space list of extra Android->distro bind mounts
 #                           beyond the generic set in do_mounts()
-#   PROFILE_UI              phosh | sailfish | none
+#   PROFILE_UI              phosh | sailfish | gnome | none
 #   PROFILE_KAOS_INIT       0|1 — offer synthetic kaos-init as init fallback
 #   PROFILE_MASK_EXTRA      space list of systemd units to mask (Phase 4)
 #   PROFILE_PRESERVE_HAL    0|1 — keep droid-hal-init/sensorfwd/bluebinder

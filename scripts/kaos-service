@@ -58,13 +58,22 @@ rootfs_ready() {
     return 1
 }
 
+# gfx=hwcomposer needs a rootfs that ships libhybris and the TLS shim; otherwise Mesa is used
+hybris_gfx_ready() {
+    [ "$PROFILE_GFX" = "hwcomposer" ] || return 1
+    [ -e "$REAL_CHROOT/usr/lib/hybris/libEGL.so.1" ] && \
+        [ -e "$REAL_CHROOT/usr/local/lib/kaos-tls-padding.so" ] && return 0
+    log "gfx=hwcomposer: libhybris or kaos-tls-padding.so missing in rootfs, using Mesa"
+    return 1
+}
+
 # === Mount Operations (from nh-mounts) ===
 do_mounts() {
     log "Starting mount operations..."
 
     # 0. Nuclear Cleanup: Forcibly unmount everything to ensure a clean state
     # We use -l (lazy) to handle busy filesystems safely
-    for m in system_root mnt/vendor/persist mnt/android-dev-socket mnt/android-dev-snd vendor/bt_firmware vendor/dsp vendor/firmware_mnt \
+    for m in system_root mnt/vendor/persist mnt/android-dev-socket mnt/android-dev-snd mnt/android-dev-properties vendor/bt_firmware vendor/dsp vendor/firmware_mnt \
              system vendor sdcard dev/dri dev/pts dev proc ""; do
         umount -l "$CHROOT/$m" 2>/dev/null
     done
@@ -138,6 +147,15 @@ do_mounts() {
     [ ! -d "$CHROOT/mnt/android-dev-snd" ] && mkdir -p "$CHROOT/mnt/android-dev-snd"
     if ! grep -qs "$CHROOT/mnt/android-dev-snd " /proc/mounts; then
         runcon u:r:su:s0 mount -o bind /dev/snd "$CHROOT/mnt/android-dev-snd" 2>/dev/null
+    fi
+
+    # libhybris reads Android's properties to pick the right GPU libraries
+    if hybris_gfx_ready; then
+        mkdir -p "$CHROOT/mnt/android-dev-properties"
+        if ! grep -qs "$CHROOT/mnt/android-dev-properties " /proc/mounts; then
+            runcon u:r:su:s0 mount -o bind,ro /dev/__properties__ "$CHROOT/mnt/android-dev-properties" 2>/dev/null || \
+                log "WARNING: could not share Android properties, libhybris graphics will fail"
+        fi
     fi
 
     # Distro-specific host binds: driven by the loaded profile's
@@ -316,6 +334,46 @@ start_namespace() {
         [ "$PROFILE_UI" = "sailfish" ] && IS_SFOS=1
 
         if [ "$IS_SFOS" = "0" ]; then
+            # Debian's gnome-core uses GNOME Shell/mutter, not phosh/phoc --
+            # none of the phosh-specific setup below (phosh.service.d,
+            # kaos-ui-stream.service, phoc.ini) applies to it. Confirmed live
+            # 2026-10-28: `gnome-shell --headless --wayland-display=wayland-99`
+            # starts fine (no drmSetMaster conflict, same headless/render-
+            # node-only approach as phoc's WLR_BACKENDS=headless) but falls
+            # back to "Created surfaceless renderer without GPU" because
+            # nothing points it at the mesa-kgsl build added for debian in
+            # build-rootfs.sh. mutter has no WLR_RENDERER-style switch of its
+            # own -- it's plain EGL/GBM against whatever Mesa it finds, so
+            # the fix is the same Mesa env vars phosh.service.d/kaos.conf
+            # below uses, just delivered via /etc/environment.d instead of a
+            # service Environment= list: GDM's own daemon process and any
+            # session it spawns (greeter or autologin) both read
+            # /etc/environment.d/*.conf through pam_systemd, which gdm3
+            # already uses for every graphical login -- unlike phosh.service,
+            # gnome-shell here is not launched directly by this script as a
+            # bespoke unit, so there is no single service's Environment= list
+            # to attach this to.
+            IS_GNOME=0
+            [ "$PROFILE_UI" = "gnome" ] && IS_GNOME=1
+
+            if [ "$IS_GNOME" = "1" ]; then
+                log "GNOME detected — wiring mesa-kgsl session environment, skipping phosh setup"
+                mkdir -p "$CHROOT/etc/environment.d"
+                cat > "$CHROOT/etc/environment.d/90-kaos-mesa-kgsl.conf" << ENVEOF
+# GPU-accelerated GLES/EGL for GNOME Shell/mutter via the KGSL-enabled Mesa
+# build (see hybris/kaos-configs/build-rootfs.sh and
+# kaos/scripts/build-mesa-kgsl-chroot.sh) -- mirrors phosh.service.d/
+# kaos.conf's Environment= list below, same reasoning throughout.
+MESA_LOADER_DRIVER_OVERRIDE=zink
+LD_LIBRARY_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib:${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/dri:/usr/lib/hybris
+MESA_DRIVERS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/dri
+LIBGL_DRIVERS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/dri
+GBM_BACKENDS_PATH=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/lib/gbm
+VK_ICD_FILENAMES=${DEV_MESA_KGSL:-/usr/local/mesa-kgsl}/share/vulkan/icd.d/freedreno_icd.aarch64.json
+ENVEOF
+                # environment.d is parsed by the per-user systemd generator, which can't read root-only files
+                chmod 644 "$CHROOT/etc/environment.d/90-kaos-mesa-kgsl.conf"
+            else
             # Create phosh.service drop-in with HybridOS environment
             mkdir -p "$CHROOT/etc/systemd/system/phosh.service.d"
             cat > "$CHROOT/etc/systemd/system/phosh.service.d/kaos.conf" << 'SYSEOF'
@@ -426,11 +484,33 @@ ExecStartPost=
 SYSEOF
             sed -i "s|/usr/local/mesa-kgsl|$DEV_MESA_KGSL|g; s|/dev/dri/renderD128|$DEV_DRM_RENDER|g" "$CHROOT/etc/systemd/system/phosh.service.d/kaos.conf"
 
+            # Appended to kaos.conf because cold boot rewrites that file, so this can't leak into it
+            if hybris_gfx_ready; then
+                log "Phosh graphics: libhybris"
+                cat >> "$CHROOT/etc/systemd/system/phosh.service.d/kaos.conf" << 'HYBRISEOF'
+
+[Service]
+UnsetEnvironment=WLR_RENDER_DRM_DEVICE MESA_LOADER_DRIVER_OVERRIDE MESA_DRIVERS_PATH LIBGL_DRIVERS_PATH GBM_BACKENDS_PATH VK_ICD_FILENAMES
+Environment=WLR_RENDERER=android
+Environment=EGL_PLATFORM=null
+Environment=HYBRIS_USE_VENDOR_NAMESPACE=1
+Environment=HYBRIS_GRALLOC_DIRECT=1
+# Apps need the Wayland platform; GTK 4 aborts on Android's EGL (no eglQueryDisplayAttribEXT), so it draws on the CPU
+Environment="PHOSH_SESSION_BIN=env EGL_PLATFORM=wayland GDK_DISABLE=gl,vulkan gnome-session"
+Environment=LD_LIBRARY_PATH=/usr/lib/hybris
+Environment=LD_PRELOAD=/usr/local/lib/kaos-tls-padding.so:/usr/local/lib/kaos-libseat-fake.so
+HYBRISEOF
+            else
+                log "Phosh graphics: Mesa"
+            fi
+
             # seatd.service competes with logind (see LIBSEAT_BACKEND above)
             # for ownership of seat0 -- mask it the same way other
             # conflicting services are masked elsewhere in this script.
             mkdir -p "$CHROOT/etc/systemd/system"
             ln -sf /dev/null "$CHROOT/etc/systemd/system/seatd.service"
+            # greetd declares Conflicts=phosh.service, so systemd may start it instead of phosh
+            ln -sf /dev/null "$CHROOT/etc/systemd/system/greetd.service"
 
             # polkit.service and systemd-resolved.service both ship a full
             # sandboxing directive set (PrivateDevices=, ProtectSystem=strict,
@@ -697,8 +777,15 @@ PHOCEOF
                 rm -f "$CHROOT/etc/systemd/system/graphical.target.wants/kaos-ui-stream.service" \
                       "$CHROOT/etc/systemd/system/phosh.service.wants/kaos-ui-stream.service"
             fi
+            fi
         else
             log "SailfishOS detected — skipping phosh setup (lipstick is the SFOS compositor)"
+        fi
+
+        # Docker-built rootfs tarballs ship the build container's resolv.conf (stale LAN nameserver); replace it
+        if [ -f "$CHROOT/etc/resolv.conf" ] && [ ! -L "$CHROOT/etc/resolv.conf" ] && grep -q "Generated by Docker" "$CHROOT/etc/resolv.conf"; then
+            printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > "$CHROOT/etc/resolv.conf"
+            log "Replaced Docker-generated resolv.conf with static DNS"
         fi
 
         # Tell systemd it's running in a container (prevents hardware probing issues)
@@ -1243,6 +1330,32 @@ ln -sf /mnt/android-dev-socket /dev/socket 2>/dev/null
 # the namespace starts, and this symlink survives the /dev tmpfs remount.
 ln -sf /mnt/android-dev-snd /dev/snd 2>/dev/null
 
+# Android properties for libhybris, only present with gfx=hwcomposer
+if [ -e /mnt/android-dev-properties/properties_serial ]; then
+    ln -sfn /mnt/android-dev-properties /dev/__properties__
+    # Loader paths for Android libraries; /apex isn't shared, so libc comes from bootstrap. Kept off disk
+    mkdir -p /linkerconfig
+    mount -t tmpfs tmpfs /linkerconfig -o mode=0755
+    cat > /linkerconfig/ld.config.txt << 'LDCFG'
+dir.system = /usr/bin/
+dir.system = /system/bin
+dir.vendor = /vendor/bin
+
+[system]
+additional.namespaces = default
+namespace.default.isolated = false
+namespace.default.search.paths = /system/lib64/bootstrap:/system/lib64:/system/lib64/hw:/system_ext/lib64:/product/lib64:/odm/lib64
+namespace.default.permitted.paths = /system:/vendor:/system_ext:/product:/odm:/data
+
+[vendor]
+additional.namespaces = default
+namespace.default.isolated = false
+namespace.default.search.paths = /vendor/lib64:/vendor/lib64/hw:/system/lib64/bootstrap:/system/lib64:/system/lib64/hw:/system_ext/lib64:/product/lib64:/odm/lib64
+namespace.default.permitted.paths = /system:/vendor:/system_ext:/product:/odm:/data
+LDCFG
+    chmod 644 /linkerconfig/ld.config.txt
+fi
+
 # /dev/null needs to exist before *any* later "2>/dev/null" in this script
 # can be set up without racing -- removing the mknod line's own redirect
 # (2026-08-27 fix, see git history) was not enough on its own: the very
@@ -1362,6 +1475,16 @@ setup_kaos_touch() {
     chmod 0755 /dev/input /run/udev /run/udev/data /run/udev/tags /run/udev/tags/seat
     # Match Android's own /dev/input SELinux label for input event nodes.
     chcon u:object_r:input_device:s0 /dev/input 2>/dev/null || true
+
+    # No udevd runs here, so mutter (gnome-shell --headless) sees no GPU ("surfaceless renderer without GPU") unless
+    # the DRM nodes carry a seat-tagged udev db entry, same trick as the touch device below.
+    for drmdev in /sys/class/drm/card[0-9]* /sys/class/drm/renderD[0-9]*; do
+        [ -f "$drmdev/dev" ] || continue
+        drmid=$(cat "$drmdev/dev")
+        printf 'I:%s\nE:ID_PATH=platform-drm\nE:ID_PATH_TAG=platform-drm\nG:seat\nQ:seat\nV:1\n' "$(date +%s)" > "/run/udev/data/c${drmid}"
+        chmod 0644 "/run/udev/data/c${drmid}"
+        ln -sf "/run/udev/data/c${drmid}" "/run/udev/tags/seat/c${drmid}"
+    done
 
     # The Android-side daemon is started before the namespace but uinput
     # device registration is asynchronous. Poll /sys for up to ~10s before
@@ -1495,6 +1618,12 @@ log "Detected OS: $DISTRO_ID ($PRETTY_NAME)"
 MASK_DIR=/run/systemd/system
 mkdir -p "$MASK_DIR"
 
+# This portal crashes on our phoc and makes every app wait 25 s; /run keeps cold boot unaffected
+if [ -e /mnt/android-dev-properties/properties_serial ]; then
+    mkdir -p /run/systemd/user
+    ln -sf /dev/null /run/systemd/user/xdg-desktop-portal-wlr.service
+fi
+
     SFOS_FULL=0
     if [ "$PROFILE_UI" = "sailfish" ] && [ -f /tmp/.linux_mode ]; then
     SFOS_FULL=1
@@ -1537,6 +1666,19 @@ done
 # console we already know can never work has no reason to keep retrying at
 # all before giving up.
 ln -sf /dev/null "$MASK_DIR/console-getty.service"
+
+# Cold-boot mounts of raw /dev nodes: their ConditionPathExists is only checked
+# after a 90 s wait for .device units that never appear without udevd.
+for unit in /usr/lib/systemd/system/*.mount; do
+    grep -q '^ConditionPathExists=!/etc/kaos-overlay-active' "$unit" 2>/dev/null || continue
+    grep -q '^What=/dev/' "$unit" && ln -sf /dev/null "$MASK_DIR/${unit##*/}"
+done
+
+# Kernel 4.9 rejects hidepid=invisible and subset=pid, which systemd 262 treats
+# as fatal (226/NAMESPACE), so turn both off for every service.
+mkdir -p "$MASK_DIR/service.d"
+printf '[Service]\nProtectProc=default\nProcSubset=all\n' > "$MASK_DIR/service.d/kaos-procfs.conf"
+log "Skipped cold-boot device mounts and /proc hiding"
 
 if [ "$SFOS_FULL" = "1" ]; then
     # SailfishOS full mode: preserve droid-hal-init, sensorfwd, bluebinder

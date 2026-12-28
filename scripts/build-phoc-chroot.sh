@@ -14,7 +14,7 @@
 # wlroots-internal sentinel object instead of a real wl_list, because
 # wlr_output_layout_create() gained a required struct wl_display* argument
 # somewhere in those 6414 commits and stock phoc's compiled offsets never
-# accounted for it). See kaos/SESSION_HANDOFF entries around 2026-09-25 for
+# accounted for it). See kaos/docs/handoffs/SESSION_HANDOFF entries around 2026-09-25 for
 # the full crash analysis.
 #
 # The fix is Droidian's own phoc fork (github.com/droidian/phoc,
@@ -87,6 +87,12 @@ rm -rf pixman-0.46.4
 git clone --depth 1 --branch group/next/phosh-0.47 \
     https://github.com/droidian/phoc.git /usr/src/phoc-droidian
 cd /usr/src/phoc-droidian
+# wl_shm has its own value for ARGB8888: sending the DRM code kills phosh when an app opens
+sed -i 's/return DRM_FORMAT_ARGB8888;/return WL_SHM_FORMAT_ARGB8888;/' src/phosh-private.c
+grep -q 'return WL_SHM_FORMAT_ARGB8888;' src/phosh-private.c
+# Hide the clipboard's ext_ name (wlr_data_control_v1.c) from sandboxed apps, like its zwlr_ name
+sed -i 's/^\( *\)global == priv->data_control_manager_v1->global ||/&\n\1global == priv->data_control_manager_v1->ext_global ||/' src/desktop.c
+grep -q 'data_control_manager_v1->ext_global' src/desktop.c
 # embed-wlroots defaults to 'auto' (subprojects/wlroots.wrap, pinned to
 # mainline wlroots 0.18.2 -- NOT our fork, no hwcomposer backend at all).
 # With network access meson successfully fetches and builds that

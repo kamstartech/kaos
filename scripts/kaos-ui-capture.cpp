@@ -40,6 +40,9 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <poll.h>
+#include <glob.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -63,6 +66,60 @@ static void signal_handler(int) {
 
 #define LOGI(fmt, ...) fprintf(stderr, "I/" LOG_TAG ": " fmt "\n", ##__VA_ARGS__)
 #define LOGE(fmt, ...) fprintf(stderr, "E/" LOG_TAG ": " fmt "\n", ##__VA_ARGS__)
+
+// Like wl_display_dispatch() with a time limit: 1 = events handled, 0 = timed out, -1 = error
+static int dispatch_timeout(wl_display *display, int timeout_ms) {
+    if (wl_display_prepare_read(display) != 0)
+        return wl_display_dispatch_pending(display) < 0 ? -1 : 1;
+    wl_display_flush(display);
+    struct pollfd pfd = {wl_display_get_fd(display), POLLIN, 0};
+    int n = poll(&pfd, 1, timeout_ms);
+    if (n <= 0) {
+        wl_display_cancel_read(display);
+        return (n == 0 || errno == EINTR) ? 0 : -1;
+    }
+    if (wl_display_read_events(display) < 0) return -1;
+    return wl_display_dispatch_pending(display) < 0 ? -1 : 1;
+}
+
+// Phosh ignores taps once its lock screen has blanked, so watch the touch device ourselves
+static int open_touch_device() {
+    glob_t gl;
+    int found = -1;
+    if (glob("/dev/input/event*", 0, nullptr, &gl) != 0) return -1;
+    for (size_t i = 0; i < gl.gl_pathc && found < 0; i++) {
+        char name[64] = "";
+        int fd = open(gl.gl_pathv[i], O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name) >= 0 && strcmp(name, "kaos-touch") == 0)
+            found = fd;
+        else
+            close(fd);
+    }
+    globfree(&gl);
+    return found;
+}
+
+// Waits up to 200 ms, returns true if the screen was touched
+static bool wait_for_touch(int fd) {
+    struct pollfd pfd = {fd, POLLIN, 0};
+    if (fd < 0 || poll(&pfd, 1, 200) < 0 || (pfd.revents & (POLLERR | POLLHUP))) {
+        usleep(200000);
+        return false;
+    }
+    struct input_event ev[32];
+    bool touched = false;
+    while (read(fd, ev, sizeof(ev)) > 0) touched = true;
+    return touched;
+}
+
+// Turns the screen on without unlocking the session
+static void wake_phosh() {
+    LOGI("Touched while the output is off, waking Phosh");
+    if (system("busctl --user --timeout=3 call org.gnome.ScreenSaver /org/gnome/ScreenSaver "
+               "org.gnome.ScreenSaver SetActive b false") != 0)
+        LOGE("Could not wake Phosh");
+}
 
 enum class FrameState {
     PENDING_BUFFER,
@@ -398,6 +455,8 @@ int main(int argc, char *argv[]) {
     };
 
     int consecutive_failures = 0;
+    bool output_off = false;
+    int touch_fd = -1;
     uint64_t frame_count = 0;
     bool exit_failure = false;
     const bool timing = getenv("KAOS_TIMING") != nullptr;
@@ -442,20 +501,24 @@ int main(int argc, char *argv[]) {
         }
 
         if (f.state == FrameState::FAILED) {
-            consecutive_failures++;
-            if (consecutive_failures >= 10) {
-                LOGE("Frame failed before buffer %d times, giving up", consecutive_failures);
-                zwlr_screencopy_frame_v1_destroy(f.frame);
-                exit_failure = true;
-                goto cleanup;
+            // Phosh switched its idle screen off: wait for it, exiting would restart the session
+            if (!output_off) {
+                LOGI("Output is off, waiting for it to come back");
+                touch_fd = open_touch_device();
+                if (touch_fd < 0) LOGE("No kaos-touch device, touches can't wake the screen");
             }
-            if (consecutive_failures % 5 == 1) {
-                LOGE("Frame failed before buffer (%d/10)", consecutive_failures);
-            }
+            output_off = true;
             zwlr_screencopy_frame_v1_destroy(f.frame);
-            usleep(200000);
+            if (wait_for_touch(touch_fd)) wake_phosh();
             continue;
         }
+
+        if (output_off) {
+            LOGI("Output is back on");
+            if (touch_fd >= 0) close(touch_fd);
+            touch_fd = -1;
+        }
+        output_off = false;
 
         uint32_t width = forced_width ? forced_width : f.width;
         uint32_t height = forced_height ? forced_height : f.height;
@@ -486,14 +549,19 @@ int main(int argc, char *argv[]) {
 
         // Wait for ready/failed.
         while (f.state != FrameState::READY && f.state != FrameState::FAILED && g_running) {
-            if (wl_display_dispatch(display) < 0) {
+            int rc = dispatch_timeout(display, 1000);
+            if (rc < 0) {
                 LOGE("wl_display_dispatch failed");
                 exit_failure = true;
                 goto cleanup;
             }
+            if (rc == 0) break;
         }
 
         zwlr_screencopy_frame_v1_destroy(f.frame);
+
+        // The output went off mid-copy and phoc never answers: ask again, which reports it as off
+        if (f.state != FrameState::READY && f.state != FrameState::FAILED) continue;
 
         if (f.state == FrameState::READY) {
             consecutive_failures = 0;

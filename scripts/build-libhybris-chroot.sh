@@ -91,6 +91,7 @@ cd "$BUILD_DIR"
     --prefix=/usr \
     --libdir=/usr/lib/hybris \
     --enable-arch=arm64 \
+    --enable-wayland \
     --with-android-headers=/usr/src/android-headers
 
 # Deliberately NOT registered via /etc/ld.so.conf.d/ or ldconfig -- that
