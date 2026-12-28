@@ -28,7 +28,6 @@ Kali draws through libhybris (`gfx=hwcomposer` in `distros.conf`); Mesa stays th
 
 Ubuntu draws through Mesa (zink on KGSL).
 
-- phoc leaks one dmabuf file descriptor per captured frame, 21 to 34 a second. It reaches the limit after roughly 8 to 14 hours with the screen on; restarting the distro clears it. Probably the zink leak fixed on Debian, not yet tested here.
 - `snapd` and `tpm-udev` fail to start, as they did on 2026-11-06.
 - The updated `wlroots` and `phoc` have not been built or run on Ubuntu with Mesa.
 
@@ -43,9 +42,8 @@ GNOME draws through Mesa (zink on KGSL), about 32 frames per second while scroll
 ## Next steps
 
 1. **Kali.** Build and flash the `mount_setattr()` kernel change, then try a cold boot with libhybris graphics.
-2. **Ubuntu Mesa.** Build the zink leak fix below for Ubuntu and check that the phoc leak stops.
-3. **Ubuntu cold boot.** Crash after HAL start, WLAN and graphics.
-4. **`kaos.init` drift.** `hybris/droid-configs/sparse/kaos.init` and `kaos/apps/phosh-app/res/raw/droid_dm_setup.sh` must be identical but are not. `kaos/scripts/kaos-init-drift-check.sh` fails.
+2. **Ubuntu cold boot.** Crash after HAL start, WLAN and graphics.
+3. **`kaos.init` drift.** `hybris/droid-configs/sparse/kaos.init` and `kaos/apps/phosh-app/res/raw/droid_dm_setup.sh` must be identical but are not. `kaos/scripts/kaos-init-drift-check.sh` fails.
 
 ## Waiting on a build
 
@@ -57,8 +55,8 @@ GNOME draws through Mesa (zink on KGSL), about 32 frames per second while scroll
 | `kaos-service`: libhybris graphics; `kaos-display-bridge`: wake Phosh when shown | Pushed to the phone's `/system`, not in a ROM build | 2026-12-28 |
 | `kaos-service`: Vulkan driver file copied to `/usr/local/share/kaos`, so sandboxed browsers can see it; status ignores reused PIDs | Pushed to the phone's `/system`, not in a ROM build | 2026-12-28 |
 | `PhoshApp`: Connect checks for a working capture program, one running-distro check for all cards, Stop & Switch stops the old distro, setup never adds `elogind` to systemd distros | Built and pushed to the phone's `/system`, not in a ROM build. The Boot button after a deployment is untested | 2026-12-28 |
-| Mesa: zink closes the buffer handle when the kernel has no `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` | Built and installed in the phone's Debian only. Ubuntu needs a build. The `mesa-kgsl` repo has no remote | 2026-12-28 |
-| `kaos-service`: headless GNOME session, its driver settings, 2x scale and keyboard defaults | Pushed to the phone's `/system`, not in a ROM build. Ubuntu, Kali and cold boot not tested with it | 2026-12-28 |
+| Mesa: zink closes the buffer handle when the kernel has no `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` | Built and installed in the phone's Debian and Ubuntu, where it stopped the leak of one handle per frame. Not in any rootfs image. The `mesa-kgsl` repo has no remote | 2026-12-28 |
+| `kaos-service`: headless GNOME session, its driver settings, 2x scale and keyboard defaults | Pushed to the phone's `/system`, not in a ROM build. Ubuntu and Kali still start and show their screens with it; cold boot not tested | 2026-12-28 |
 | `build-rootfs.sh`: Debian gets glvnd Mesa and the GNOME capture program | Source only, needs a rootfs build. Both were built by hand on the phone | 2026-12-28 |
 | `kaos-service`: GNOME branch, DNS fix, DRM udev entries | Pushed to the phone's `/system`, not in a ROM build | 2026-11-06 |
 | `distro-profiles/debian.sh` | Pushed to the phone's `/system`, not in a ROM build | 2026-11-06 |
