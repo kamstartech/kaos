@@ -9,7 +9,7 @@ This is the only place that tracks current state. Details live in the linked pag
 
 | Distro | UI | Overlay | Cold boot |
 |---|---|---|---|
-| Ubuntu | Phosh | ✅ Phosh, browser, wake on touch, DNS and SSH work (2026-12-28). Gaps [below](#ubuntu-overlay-gaps) | ❌ Reached Android HAL start, then rebooted ([2026-09-23](handoffs/SESSION_HANDOFF_2026-09-23.md)) |
+| Ubuntu (removed from the phone 2026-12-29; image and build script kept) | Phosh | ✅ Phosh, browser, wake on touch, DNS and SSH work (2026-12-28). Gaps [below](#ubuntu-overlay-gaps) | ❌ Reached Android HAL start, then rebooted ([2026-09-23](handoffs/SESSION_HANDOFF_2026-09-23.md)) |
 | Debian | GNOME | ✅ GNOME on the GPU, with picture, touch, keyboard, DNS and SSH (2026-12-28). Gaps [below](#debian-overlay-gaps) | Not tested |
 | Kali | Phosh | ✅ systemd 262 and Phosh on libhybris work, with keyboard, apps and wake on touch (2026-12-28). Gaps [below](#kali-overlay-gaps) | ❌ Kernel crash in the mount API backport ([2026-09-27](handoffs/SESSION_HANDOFF_2026-09-27.md)). Not retried since the backport was reworked |
 | SailfishOS 5.1.0.11 | Lipstick | ✅ Its own systemd and Lipstick, with touch, keyboard, browser, internet, speaker and microphone (2026-12-28). Gaps [below](#sailfishos-overlay-gaps) | ✅ Still boots and works after the overlay work (2026-12-28, checked by the user). `droid-bootctl` and `bluebinder` fail to start, as on 2026-12-27. Per-feature table in the [tracker](exec-plans/tech-debt-tracker.md) |
@@ -22,7 +22,7 @@ Kali draws through libhybris (`gfx=hwcomposer` in `distros.conf`); Mesa stays th
 
 - GTK4 apps draw on the CPU, because Android's EGL lacks `eglQueryDisplayAttribEXT`.
 - Screen sharing doesn't work. `xdg-desktop-portal-wlr` crashes, so `kaos-service` masks it.
-- `systemd-hostnamed`, `systemd-localed`, `accounts-daemon`, `power-profiles-daemon` and `tpm-udev` fail to start. The `mount_setattr()` kernel change below should fix the first three.
+- `tpm-udev` fails to start. `systemd-hostnamed`, `systemd-localed` and `accounts-daemon` start since the 2026-12-29 kernel. `power-profiles-daemon` was not rechecked.
 - phoc crashes in `wl_display_destroy` when the session ends.
 
 ### Ubuntu overlay gaps
@@ -67,28 +67,28 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 
 ## Next steps
 
-1. **Ubuntu Touch.** Test sound by ear, the microphone and a long sleep. Build the `CLONE_PIDFD` kernel fix.
+1. **Ubuntu Touch.** Test sound by ear, the microphone and a long sleep. Try it without the `CLONE_PIDFD` workaround.
 2. **SailfishOS.** Test a long sleep and how sound sounds. Camera waits for TRD-038.
-3. **Kali.** Build and flash the `mount_setattr()` kernel change, then try a cold boot with libhybris graphics.
-4. **Ubuntu cold boot.** Crash after HAL start, WLAN and graphics.
+3. **Kali.** Try a cold boot with libhybris graphics.
 
 ## Waiting on a build
 
 | Change | State | As of |
 |---|---|---|
 | `PhoshApp`: Connect recognises Ubuntu Touch | Built and pushed to the phone's `/system`, not in a ROM build. Start, Connect and Stop tested with Ubuntu Touch; Start and Connect with SailfishOS | 2026-12-29 |
-| Kernel: `clone(CLONE_PIDFD)` accepts any value in the pidfd slot, as mainline does | Source only, not compiled. Ubuntu Touch works around it with `kaos-fixes.so` | 2026-12-29 |
+| Kernel: `MAP_FIXED_NOREPLACE`, `MADV_WIPEONFORK` and `pidfd_getfd()`, which [iDroid](https://github.com/tiann/iDroid) uses | Flashed 2026-12-29. All 20 checks of `scripts/kaos-process-test.c` pass; the old kernel failed 13 | 2026-12-29 |
+| Kernel: `clone(CLONE_PIDFD)` accepts any value in the pidfd slot, as mainline does | Flashed 2026-12-29 and tested. Ubuntu Touch still loads the workaround in `kaos-fixes.so`, which can now be tried without | 2026-12-29 |
 | Ubuntu Touch beside Android: `kaos-service`, `distros-lib.sh`, distro profile | Pushed to the phone's `/system`, not in a ROM build. The layer is installed by `scripts/ubuntu-touch/deploy.sh`, which no ROM build runs | 2026-12-29 |
 | `kaos-hwc2.c`: keeps frame buffers mapped instead of mapping each frame | In the phone's SailfishOS and Ubuntu Touch layers | 2026-12-29 |
 | `kaos-service`: process ID limit locked at 65535 for every distro | Pushed to the phone's `/system`, not in a ROM build. Checked with Kali and SailfishOS | 2026-12-28 |
 | SailfishOS beside Android: `kaos-service`, `kaos-audio-bridge`, distro profile, `PhoshApp` (which also hides the picture when you press Back, for every distro) | Built and pushed to the phone's `/system`, not in a ROM build. The layer is installed by `scripts/sailfish/deploy.sh`, which no ROM build runs | 2026-12-28 |
-| Kernel: mount propagation in `mount_setattr()` | Source only, not compiled | 2026-12-28 |
-| `kaos-ui-capture`: wake on touch, no hang when the screen turns off mid-copy | On the phone's Kali and Ubuntu, not in any rootfs image | 2026-12-28 |
+| Kernel: mount propagation in `mount_setattr()` | Flashed 2026-12-29. `kaos-mount-api-test.c` passes | 2026-12-29 |
+| `kaos-ui-capture`: wake on touch, no hang when the screen turns off mid-copy | On the phone's Kali, not in any rootfs image | 2026-12-28 |
 | `build-rootfs.sh`: fill `defaultuser`'s empty `.profile` and missing `.bashrc` | Source only, needs a rootfs build. The phone's Kali was fixed by hand | 2026-12-28 |
 | `kaos-service`: libhybris graphics; `kaos-display-bridge`: wake Phosh when shown | Pushed to the phone's `/system`, not in a ROM build | 2026-12-28 |
 | `kaos-service`: Vulkan driver file copied to `/usr/local/share/kaos`, so sandboxed browsers can see it; status ignores reused PIDs | Pushed to the phone's `/system`, not in a ROM build | 2026-12-28 |
 | `PhoshApp`: Connect checks for a working capture program, one running-distro check for all cards, Stop & Switch stops the old distro, setup never adds `elogind` to systemd distros | Built and pushed to the phone's `/system`, not in a ROM build. The Boot button after a deployment is untested | 2026-12-28 |
-| Mesa: zink closes the buffer handle when the kernel has no `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` | Built and installed in the phone's Debian and Ubuntu, where it stopped the leak of one handle per frame. Not in any rootfs image | 2026-12-28 |
+| Mesa: zink closes the buffer handle when the kernel has no `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` | Installed in the phone's Debian (and in Ubuntu until its removal), where it stopped the leak of one handle per frame. Not in any rootfs image | 2026-12-28 |
 | `PhoshApp`: `droid_dm_setup.sh` synced with `kaos.init` | Source only, needs an app build. Used when setting up Droidian and cold-boot Ubuntu Touch; not tested there | 2026-12-28 |
 | `kaos-service`: headless GNOME session, its driver settings, 2x scale and keyboard defaults | Pushed to the phone's `/system`, not in a ROM build. Ubuntu and Kali still start and show their screens with it; cold boot not tested | 2026-12-28 |
 | `build-rootfs.sh`: Debian gets glvnd Mesa and the GNOME capture program | Source only, needs a rootfs build. Both were built by hand on the phone | 2026-12-28 |

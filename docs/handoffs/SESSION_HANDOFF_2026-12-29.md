@@ -10,11 +10,16 @@ Scope: Ubuntu Touch beside Android. Current state is in [STATUS](../STATUS.md); 
 - Powering off from inside stops only Ubuntu Touch.
 - SailfishOS got the shared display, internet and notification changes. Start, touch, drawer, Store page, internet and a test notification work. Kali still starts and draws.
 
+### Later the same day
+- New kernel flashed: the `CLONE_PIDFD` fix, mount propagation, `MAP_FIXED_NOREPLACE`, `MADV_WIPEONFORK` and `pidfd_getfd()`. All kernel tests pass, and the four distros start on it.
+- The last three are for [iDroid](https://github.com/tiann/iDroid), which runs iOS on Android. The idea is to run its engine under `kaos-service` as another card in the Kaos app. Next step: its own engine tests, before downloading any iOS firmware.
+- Removed from the phone at the user's request: Ubuntu (Phosh), `kali.old` and `kali.prev`.
+
 ## For the next session
-1. The user builds the kernel fix in `kernel/fork.c`; then try Ubuntu Touch without the `CLONE_PIDFD` half of `kaos-fixes.c`.
+1. The `kernel/fork.c` fix is flashed; try Ubuntu Touch without the `CLONE_PIDFD` half of `kaos-fixes.c`.
 2. Listen to sound, and try a long sleep.
 
 ## Test tips
 - `input tap` never reaches a distro, because the bridge reads the real touchscreen. Write to the `kaos-touch` device inside the distro.
 - Run one distro at a time; memory is tight.
-- Commits: `kaos` (this one), `0eb02be` in `phosh-app`, and `a51b261c941d` in the kernel, which is committed on the PC but not pushed.
+- Commits: `kaos` (this one), `0eb02be` in `phosh-app`, and `a51b261c941d` in the kernel, all pushed. The kernel also got `b0e702a631af` and `2c8834d44f07`.
