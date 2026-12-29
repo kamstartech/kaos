@@ -124,5 +124,5 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | LibHybris | All 6 layers are built and packaged by `kaos/kaos.mk`. Camera opens but gives no frames (TRD-038) |
 | systemd on 4.9 | Works as namespace PID 1 since the kernel fixes of [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
 | ROM selector | Works on the phone (2026-12-29): Android is first and starts after 10 s, a volume key stops the countdown, Restart phone restarts. After `reboot deep`, choosing Android still restarts and shows the menu once more |
-| Bluetooth | Android's Bluetooth app keeps crashing, from seconds after the 2026-12-28 08:50 boot and before SailfishOS ran. Cause unknown |
+| Bluetooth | Works again since the 2026-12-29 kernel: stays on, searches and receives nearby devices, no crashes. Pairing not tested. It had crashed on every boot since about 2026-09-27: `TIOCGPTPEER`, added for systemd in `c2f556fc4904`, has the same number (`0x5441`) as Qualcomm's `TIOCPMGET`, so the serial port's clock was never switched on. Only ptys take `TIOCGPTPEER` now |
 | `kaos-chroot-install` | Not trusted for restores; use the [manual method](handoffs/SESSION_HANDOFF_2026-11-06.md) |
