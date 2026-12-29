@@ -12,8 +12,10 @@ Scope: Ubuntu Touch beside Android. Current state is in [STATUS](../STATUS.md); 
 
 ### Later the same day
 - New kernel flashed: the `CLONE_PIDFD` fix, mount propagation, `MAP_FIXED_NOREPLACE`, `MADV_WIPEONFORK` and `pidfd_getfd()`. All kernel tests pass, and the four distros start on it.
-- The last three are for [iDroid](https://github.com/tiann/iDroid), which runs iOS on Android. The idea is to run its engine under `kaos-service` as another card in the Kaos app. Next step: its own engine tests, before downloading any iOS firmware.
+- The last three are for [iDroid](https://github.com/tiann/iDroid), which runs iOS on Android. The idea is to run its engine under `kaos-service` as another card in the Kaos app. Next step: a first iOS start from `adb shell`, which needs an 11 GB download from Apple.
 - Removed from the phone at the user's request: Ubuntu (Phosh), `kali.old` and `kali.prev`.
+- iDroid's 134 on-phone tests: 132 pass. `iosurfacetest` needs hole punching on `/data`, and `inocachetest` needs case-insensitive folders; neither should stop iOS from starting. Its main test set (`scripts/test-abi.sh`) needs a Mac to build and iOS files to run.
+- Kernel build 75 flashed: `MADV_FREE` fix (`3672388e9859`) and ext4 hole punching behind a switch, off by default (`1b72cad00baa`). All kernel tests pass and the four distros start.
 
 ## For the next session
 1. The `kernel/fork.c` fix is flashed; try Ubuntu Touch without the `CLONE_PIDFD` half of `kaos-fixes.c`.

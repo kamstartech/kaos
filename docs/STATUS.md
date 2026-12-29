@@ -76,7 +76,9 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | Change | State | As of |
 |---|---|---|
 | `PhoshApp`: Connect recognises Ubuntu Touch | Built and pushed to the phone's `/system`, not in a ROM build. Start, Connect and Stop tested with Ubuntu Touch; Start and Connect with SailfishOS | 2026-12-29 |
-| Kernel: `MAP_FIXED_NOREPLACE`, `MADV_WIPEONFORK` and `pidfd_getfd()`, which [iDroid](https://github.com/tiann/iDroid) uses | Flashed 2026-12-29. All 20 checks of `scripts/kaos-process-test.c` pass; the old kernel failed 13 | 2026-12-29 |
+| Kernel: `MAP_FIXED_NOREPLACE`, `MADV_WIPEONFORK` and `pidfd_getfd()`, which [iDroid](https://github.com/tiann/iDroid) uses | Flashed 2026-12-29. The 20 checks for these in `scripts/kaos-process-test.c` pass; the old kernel failed 13 | 2026-12-29 |
+| Kernel: `MADV_FREE` refuses shared memory without swap too; iDroid relies on it. The other failures in its 134 on-phone tests don't affect iOS | Flashed 2026-12-29 (build 75). All 23 checks of `scripts/kaos-process-test.c` pass, and so does iDroid's memory test | 2026-12-29 |
+| Kernel: ext4 hole punching (`FALLOC_FL_PUNCH_HOLE`), which Google switched off for CVE-2015-8839, is back behind `/sys/fs/ext4/<disk>/punch_hole`, off by default | Flashed 2026-12-29 (build 75). `scripts/kaos-punch-hole-test.c` passes on a disk image and `e2fsck` finds no damage. Not tested on encrypted files; still off for `/data` (`sda22`) | 2026-12-29 |
 | Kernel: `clone(CLONE_PIDFD)` accepts any value in the pidfd slot, as mainline does | Flashed 2026-12-29 and tested. Ubuntu Touch still loads the workaround in `kaos-fixes.so`, which can now be tried without | 2026-12-29 |
 | Ubuntu Touch beside Android: `kaos-service`, `distros-lib.sh`, distro profile | Pushed to the phone's `/system`, not in a ROM build. The layer is installed by `scripts/ubuntu-touch/deploy.sh`, which no ROM build runs | 2026-12-29 |
 | `kaos-hwc2.c`: keeps frame buffers mapped instead of mapping each frame | In the phone's SailfishOS and Ubuntu Touch layers | 2026-12-29 |

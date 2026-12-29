@@ -1,4 +1,4 @@
-// Tests MAP_FIXED_NOREPLACE, MADV_WIPEONFORK and pidfd_getfd() in our 4.9 kernel.
+// Tests MAP_FIXED_NOREPLACE, MADV_WIPEONFORK, MADV_FREE and pidfd_getfd() in our 4.9 kernel.
 // Build: aarch64-linux-android33-clang -O2 -Wall -static kaos-process-test.c -o kaos-process-test
 #define _GNU_SOURCE
 #include <errno.h>
@@ -67,6 +67,16 @@ static void test_wipeonfork(void) {
   check("wipeonfork refuses shared memory", madvise(s, pg, WIPEONFORK) == -1 && errno == EINVAL);
 }
 
+static void test_free(void) {
+  long pg = sysconf(_SC_PAGESIZE);
+  char *a = anon(0, pg, 0);
+  char *s = mmap(0, pg, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  *a = *s = 7;
+  check("free accepts private memory", madvise(a, pg, MADV_FREE) == 0 && (*a == 0 || *a == 7));
+  check("free refuses shared memory", madvise(s, pg, MADV_FREE) == -1 && errno == EINVAL);
+  check("refused memory keeps its data", *s == 7);
+}
+
 static void test_getfd(void) {
   int p[2], ready[2];
   char c = 0;
@@ -101,6 +111,7 @@ static void test_getfd(void) {
 int main(void) {
   test_noreplace();
   test_wipeonfork();
+  test_free();
   test_getfd();
   printf("%d failed\n", failed);
   return failed != 0;
