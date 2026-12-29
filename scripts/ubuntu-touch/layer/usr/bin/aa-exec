@@ -1,0 +1,11 @@
+#!/bin/sh
+# Kaos: AppArmor is off in this kernel, so apps start without its confinement
+while [ $# -gt 0 ]; do
+    case $1 in
+        -p|-n|--profile|--namespace) shift 2 ;;
+        --) shift; break ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+exec "$@"

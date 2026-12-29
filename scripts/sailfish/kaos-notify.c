@@ -17,6 +17,9 @@
 #define PIPE "/dev/socket/kaos_notify"
 #define NAME "org.freedesktop.Notifications"
 #define OWNER "kaos-android"
+#ifndef ICON
+#define ICON "icon-lock-information"
+#endif
 
 static DBusConnection *bus;
 static struct { char key[256]; dbus_uint32_t id; } shown[128];
@@ -87,7 +90,7 @@ static void clear_old(void) {
 static void show(int slot, const char *app, const char *title, const char *text) {
     DBusMessage *m = dbus_message_new_method_call(NAME, "/org/freedesktop/Notifications", NAME, "Notify");
     DBusMessageIter i, a;
-    const char *icon = "icon-lock-information";
+    const char *icon = ICON;
     dbus_int32_t expire = -1;
     dbus_message_iter_init_append(m, &i);
     dbus_message_iter_append_basic(&i, DBUS_TYPE_STRING, &app);

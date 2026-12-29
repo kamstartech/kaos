@@ -1,0 +1,357 @@
+#!/usr/bin/python3 -I
+"""kaos-standins: answers for NetworkManager, repowerd and UPower beside Android.
+
+The real ones drive the network, screen and battery, which belong to Android here.
+Everything is read-only except brightness, which is passed on to Android.
+"""
+import ctypes, os, socket, struct, subprocess, sys, time
+import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+APP_UID = 5500
+PROPS = "org.freedesktop.DBus.Properties"
+NM = "org.freedesktop.NetworkManager"
+NMP = "/org/freedesktop/NetworkManager"
+DEV, AP, ACTIVE, CONN, IP4, SETTINGS = (NMP + p for p in ("/Devices/1", "/AccessPoint/1", "/ActiveConnection/1", "/Settings/1", "/IP4Config/1", "/Settings"))
+UP = "org.freedesktop.UPower"
+UPP = "/org/freedesktop/UPower"
+BATTERY, SHOWN = UPP + "/devices/battery_kaos", UPP + "/devices/DisplayDevice"
+SCREEN = "com.canonical.Unity.Screen"
+REPOWERD = "com.lomiri.Repowerd"
+u, y, x, o, s = dbus.UInt32, dbus.Byte, dbus.Int64, dbus.ObjectPath, dbus.String
+libc = ctypes.CDLL(None)
+
+
+def paths(*p): return dbus.Array([o(i) for i in p], signature="o")
+def refuse(): raise dbus.DBusException("Android manages this", name="org.freedesktop.DBus.Error.NotSupported")
+def read(path, default=""):
+    try:
+        with open(path) as f: return f.read().strip()
+    except OSError: return default
+
+
+class Obj(dbus.service.Object):
+    """An object whose properties live in a plain table: {interface: {name: value}}"""
+    def __init__(self, bus, path, props):
+        self.props = props
+        super().__init__(bus, path)
+
+    @dbus.service.method(PROPS, in_signature="ss", out_signature="v")
+    def Get(self, iface, name):
+        if name not in self.props.get(iface, {}): raise dbus.DBusException("no property " + name, name="org.freedesktop.DBus.Error.UnknownProperty")
+        return self.props[iface][name]
+
+    @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, iface): return dbus.Dictionary(self.props.get(iface, {}), signature="sv")
+
+    @dbus.service.method(PROPS, in_signature="ssv")
+    def Set(self, iface, name, value): refuse()
+
+    @dbus.service.signal(PROPS, signature="sa{sv}as")
+    def PropertiesChanged(self, iface, changed, gone): pass
+
+    def update(self, iface, **new):
+        diff = {k: v for k, v in new.items() if self.props[iface].get(k) != v}
+        self.props[iface].update(diff)
+        if diff: self.PropertiesChanged(iface, dbus.Dictionary(diff, signature="sv"), dbus.Array([], signature="s"))
+        return bool(diff)
+
+
+# --- network ---
+def look_at_network():
+    """Asks the kernel which way an app's traffic would leave; no packet is sent"""
+    libc.setfsuid(APP_UID)
+    f = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    libc.setfsuid(0)
+    try:
+        f.connect(("8.8.8.8", 53))
+        address = f.getsockname()[0]
+    except OSError: return "", ""
+    finally: f.close()
+    import fcntl
+    for _, name in socket.if_nameindex():
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as q:
+            try: a = fcntl.ioctl(q, 0x8915, struct.pack("256s", name.encode()[:15]))
+            except OSError: continue
+            if socket.inet_ntoa(a[20:24]) == address: return address, name
+    return address, "wlan0"
+
+
+class Manager(Obj):
+    @dbus.service.method(NM, out_signature="ao")
+    def GetDevices(self): return paths(DEV)
+    @dbus.service.method(NM, out_signature="ao")
+    def GetAllDevices(self): return paths(DEV)
+    @dbus.service.method(NM, in_signature="s", out_signature="o")
+    def GetDeviceByIpIface(self, name): return o(DEV)
+    @dbus.service.method(NM, out_signature="u")
+    def state(self): return self.props[NM]["State"]
+    @dbus.service.method(NM, out_signature="u")
+    def CheckConnectivity(self): return self.props[NM]["Connectivity"]
+    @dbus.service.method(NM, out_signature="a{ss}")
+    def GetPermissions(self): return dbus.Dictionary({}, signature="ss")
+    @dbus.service.method(NM, in_signature="ooo", out_signature="o")
+    def ActivateConnection(self, c, d, p): refuse()
+    @dbus.service.method(NM, in_signature="a{sa{sv}}oo", out_signature="oo")
+    def AddAndActivateConnection(self, c, d, p): refuse()
+    @dbus.service.method(NM, in_signature="o")
+    def DeactivateConnection(self, c): refuse()
+    @dbus.service.signal(NM, signature="u")
+    def StateChanged(self, state): pass
+    @dbus.service.signal(NM, signature="o")
+    def DeviceAdded(self, path): pass
+    @dbus.service.signal(NM, signature="o")
+    def DeviceRemoved(self, path): pass
+
+
+class Device(Obj):
+    WIFI = NM + ".Device.Wireless"
+    @dbus.service.method(WIFI, out_signature="ao")
+    def GetAccessPoints(self): return self.props[self.WIFI]["AccessPoints"]
+    @dbus.service.method(WIFI, out_signature="ao")
+    def GetAllAccessPoints(self): return self.props[self.WIFI]["AccessPoints"]
+    @dbus.service.method(WIFI, in_signature="a{sv}")
+    def RequestScan(self, options): pass
+    @dbus.service.method(NM + ".Device")
+    def Disconnect(self): refuse()
+    @dbus.service.signal(WIFI, signature="o")
+    def AccessPointAdded(self, path): pass
+    @dbus.service.signal(WIFI, signature="o")
+    def AccessPointRemoved(self, path): pass
+    @dbus.service.signal(NM + ".Device", signature="uuu")
+    def StateChanged(self, new, old, reason): pass
+
+
+class Settings(Obj):
+    I = NM + ".Settings"
+    @dbus.service.method(I, out_signature="ao")
+    def ListConnections(self): return paths(CONN)
+    @dbus.service.method(I, in_signature="s", out_signature="o")
+    def GetConnectionByUuid(self, uuid): return o(CONN)
+    @dbus.service.method(I, in_signature="a{sa{sv}}", out_signature="o")
+    def AddConnection(self, c): refuse()
+    @dbus.service.signal(I, signature="o")
+    def NewConnection(self, path): pass
+
+
+class Connection(Obj):
+    I = NM + ".Settings.Connection"
+    @dbus.service.method(I, out_signature="a{sa{sv}}")
+    def GetSettings(self):
+        d = lambda **k: dbus.Dictionary({n.replace("_", "-"): v for n, v in k.items()}, signature="sv")
+        return dbus.Dictionary({"connection": d(id=s("Android"), uuid=s(UUID), type=s("802-11-wireless"), autoconnect=True, timestamp=dbus.UInt64(time.time())),
+                                "802-11-wireless": d(ssid=dbus.ByteArray(b"Android"), mode=s("infrastructure"))}, signature="sa{sv}")
+    @dbus.service.method(I, in_signature="s", out_signature="a{sa{sv}}")
+    def GetSecrets(self, name): return dbus.Dictionary({}, signature="sa{sv}")
+    @dbus.service.method(I)
+    def Delete(self): refuse()
+
+
+UUID = "6b616f73-0000-4000-8000-616e64726f69"
+
+
+class Network:
+    def __init__(self, bus):
+        none, empty = o("/"), dbus.Array([], signature="o")
+        self.on = None
+        self.nm = Manager(bus, NMP, {NM: dict(
+            State=u(20), Connectivity=u(1), NetworkingEnabled=True, WirelessEnabled=True, WirelessHardwareEnabled=True, WwanEnabled=True, WwanHardwareEnabled=True,
+            WimaxEnabled=False, WimaxHardwareEnabled=False, ActiveConnections=empty, PrimaryConnection=none, PrimaryConnectionType=s(""), ActivatingConnection=none,
+            Metered=u(4), Startup=False, Version=s("1.46.0"), Devices=paths(DEV), AllDevices=paths(DEV))})
+        self.dev = Device(bus, DEV, {
+            NM + ".Device": dict(DeviceType=u(2), State=u(30), StateReason=dbus.Struct((u(30), u(0)), signature="uu"), Interface=s("wlan0"), IpInterface=s("wlan0"),
+                Driver=s("android"), Udi=s("/kaos"), Managed=True, Autoconnect=True, Capabilities=u(3), ActiveConnection=none, AvailableConnections=paths(CONN),
+                Ip4Config=none, Ip6Config=none, Dhcp4Config=none, Dhcp6Config=none, Metered=u(4), Real=True, FirmwareMissing=False),
+            NM + ".Device.Wireless": dict(HwAddress=s("02:00:00:00:00:00"), PermHwAddress=s("02:00:00:00:00:00"), Mode=u(2), Bitrate=u(0), WirelessCapabilities=u(0),
+                AccessPoints=empty, ActiveAccessPoint=none, LastScan=x(1))})
+        self.ap = Obj(bus, AP, {NM + ".AccessPoint": dict(Ssid=dbus.ByteArray(b"Android"), Strength=y(75), Flags=u(0), WpaFlags=u(0), RsnFlags=u(0), Mode=u(2),
+            Frequency=u(5180), HwAddress=s("02:00:00:00:00:01"), MaxBitrate=u(0), LastSeen=dbus.Int32(1))})
+        self.settings = Settings(bus, SETTINGS, {Settings.I: dict(Connections=paths(CONN), Hostname=s("ubuntu-touch"), CanModify=False)})
+        self.conn = Connection(bus, CONN, {Connection.I: dict(Unsaved=False, Flags=u(0), Filename=s(""))})
+        self.active = Obj(bus, ACTIVE, {NM + ".Connection.Active": dict(Connection=o(CONN), SpecificObject=o(AP), Id=s("Android"), Uuid=s(UUID), Type=s("802-11-wireless"),
+            Devices=paths(DEV), State=u(2), StateFlags=u(0), Default=True, Default6=False, Ip4Config=o(IP4), Ip6Config=none, Dhcp4Config=none, Dhcp6Config=none, Vpn=False, Master=none)})
+        self.ip4 = Obj(bus, IP4, {NM + ".IP4Config": dict(Gateway=s(""), AddressData=dbus.Array([], signature="a{sv}"),
+            NameserverData=dbus.Array([dbus.Dictionary({"address": s("127.0.0.53")}, signature="sv")], signature="a{sv}"))})
+        self.check()
+
+    def check(self):
+        """Nothing is announced unless the connection really changed"""
+        address, name = look_at_network()
+        if (address, name) == self.on: return True
+        first, self.on = self.on is None, (address, name)
+        up, wifi, none = bool(address), bool(address) and "rmnet" not in name, o("/")
+        print("online through " + name if up else "offline", flush=True)
+        old = self.dev.props[NM + ".Device"]["State"]
+        state = u(100 if wifi else 30)
+        if up: self.ip4.update(NM + ".IP4Config", AddressData=dbus.Array([dbus.Dictionary({"address": s(address), "prefix": u(24)}, signature="sv")], signature="a{sv}"))
+        if not first and state != old: (self.dev.AccessPointAdded if wifi else self.dev.AccessPointRemoved)(o(AP))
+        self.dev.update(NM + ".Device.Wireless", AccessPoints=paths(AP) if wifi else paths(), ActiveAccessPoint=o(AP) if wifi else none)
+        self.dev.update(NM + ".Device", State=state, StateReason=dbus.Struct((state, u(0)), signature="uu"), ActiveConnection=o(ACTIVE) if wifi else none, Ip4Config=o(IP4) if wifi else none)
+        if state != old: self.dev.StateChanged(state, old, u(0))
+        self.nm.update(NM, State=u(70 if up else 20), Connectivity=u(4 if up else 1), ActiveConnections=paths(ACTIVE) if wifi else paths(),
+                       PrimaryConnection=o(ACTIVE) if wifi else none, PrimaryConnectionType=s("802-11-wireless" if wifi else ""))
+        self.nm.StateChanged(self.nm.props[NM]["State"])
+        return True
+
+    def watch(self):
+        """Android's network changes arrive as kernel route events, in bursts"""
+        self.nl, self.due = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_NONBLOCK, 0), 0
+        self.nl.bind((0, 1 | 0x10 | 0x40 | 0x80))
+        def settled(): self.due = 0; self.check(); return False
+        def event(*_):
+            try:
+                while self.nl.recv(65536): pass
+            except OSError: pass
+            if not self.due: self.due = GLib.timeout_add(1000, settled)
+            return True
+        GLib.io_add_watch(self.nl.fileno(), GLib.IO_IN, event)
+
+
+# --- battery ---
+class UPower(Obj):
+    @dbus.service.method(UP, out_signature="ao")
+    def EnumerateDevices(self): return paths(BATTERY)
+    @dbus.service.method(UP, out_signature="o")
+    def GetDisplayDevice(self): return o(SHOWN)
+    @dbus.service.method(UP, out_signature="s")
+    def GetCriticalAction(self): return "PowerOff"
+    @dbus.service.signal(UP, signature="o")
+    def DeviceAdded(self, path): pass
+
+
+class Battery(Obj):
+    I = UP + ".Device"
+    @dbus.service.method(I)
+    def Refresh(self): pass
+    @dbus.service.method(I, in_signature="suu", out_signature="a(udu)")
+    def GetHistory(self, kind, span, points): return dbus.Array([], signature="(udu)")
+    @dbus.service.method(I, in_signature="s", out_signature="a(dd)")
+    def GetStatistics(self, kind): return dbus.Array([], signature="(dd)")
+
+
+class Power:
+    DIR = "/sys/class/power_supply/battery/"
+    def __init__(self, bus):
+        self.up = UPower(bus, UPP, {UP: dict(DaemonVersion=s("1.90.3"), OnBattery=True, LidIsClosed=False, LidIsPresent=False)})
+        now = self.look()
+        self.devices = [Battery(bus, p, {Battery.I: dict(now, NativePath=s("battery"), Vendor=s(""), Model=s(""), Serial=s(""), Type=u(2), PowerSupply=True, HasHistory=False,
+            HasStatistics=False, Online=False, Energy=0.0, EnergyEmpty=0.0, EnergyFull=0.0, EnergyFullDesign=0.0, EnergyRate=0.0, Voltage=0.0, TimeToEmpty=x(0), TimeToFull=x(0),
+            IsPresent=True, IsRechargeable=True, Capacity=100.0, Technology=u(2), WarningLevel=u(1), BatteryLevel=u(1))}) for p in (BATTERY, SHOWN)]
+        self.check()
+
+    def look(self):
+        state = {"Charging": 1, "Discharging": 2, "Full": 4, "Not charging": 5}.get(read(self.DIR + "status"), 0)
+        icon = "battery-full-charging-symbolic" if state in (1, 4) else "battery-full-symbolic"
+        return dict(Percentage=float(read(self.DIR + "capacity", "50") or 50), State=u(state), IconName=s(icon), Temperature=float(read(self.DIR + "temp", "0") or 0) / 10)
+
+    def check(self):
+        now = self.look()
+        for d in self.devices:
+            if any(d.props[Battery.I][k] != now[k] for k in ("Percentage", "State")): d.update(Battery.I, UpdateTime=dbus.UInt64(time.time()), **now)
+        self.up.update(UP, OnBattery=now["State"] == 2)
+        return True
+
+
+# --- screen ---
+class Repowerd(Obj):
+    """The screen is always "on" here: Android's own lock and timeout guard the phone"""
+    BACKLIGHT = "/sys/class/backlight/panel0-backlight/"
+    def __init__(self, bus):
+        self.count, self.wanted, self.timer, self.set_at = 0, None, 0, 0
+        super().__init__(bus, "/com/lomiri/Repowerd", {REPOWERD: dict(brightness=dbus.Int32(self.look() or 50))})
+
+    def look(self):
+        now, top = float(read(self.BACKLIGHT + "brightness", "0") or 0), float(read(self.BACKLIGHT + "max_brightness", "0") or 0)
+        return max(1, round(100 * (now / top) ** (1 / 2.2))) if now > 0 and top > 0 else 0
+
+    def check(self):
+        """Follows Android's slider, except just after a change from here"""
+        now = 0 if self.wanted or time.monotonic() - self.set_at < 3 else self.look()
+        if now: self.update(REPOWERD, brightness=dbus.Int32(now))
+        return True
+
+    def send(self):
+        """While the slider moves, the newest value goes out at most every 100 ms"""
+        if self.wanted is None: self.timer = 0; return False
+        try:
+            fd = os.open("/dev/socket/kaos_brightness", os.O_WRONLY | os.O_NONBLOCK)
+            os.write(fd, b"%.4f\n" % (self.wanted / 100) ** 2.2); os.close(fd)
+        except OSError as e: print("brightness:", e, flush=True)
+        self.wanted, self.set_at = None, time.monotonic()
+        return True
+
+    def set_brightness(self, value):
+        self.wanted = min(100, max(1, int(value)))
+        self.update(REPOWERD, brightness=dbus.Int32(self.wanted))
+        if not self.timer: self.send(); self.timer = GLib.timeout_add(100, self.send)
+
+    @dbus.service.method(REPOWERD, in_signature="si", out_signature="s")
+    def requestSysState(self, name, state): self.count += 1; return "kaos-%d" % self.count
+    @dbus.service.method(REPOWERD, in_signature="s")
+    def clearSysState(self, cookie): pass
+    @dbus.service.method(REPOWERD, out_signature="a{sv}")
+    def listSysRequests(self): return dbus.Dictionary({}, signature="sv")
+    @dbus.service.method(REPOWERD, in_signature="st", out_signature="s")
+    def requestWakeup(self, name, when): self.count += 1; return "kaos-%d" % self.count
+    @dbus.service.method(REPOWERD, in_signature="s")
+    def clearWakeup(self, cookie): pass
+    @dbus.service.method(REPOWERD, out_signature="(iiiib)")
+    def getBrightnessParams(self): return dbus.Struct((1, 1, 100, 50, False), signature="iiiib")
+    @dbus.service.signal(REPOWERD)
+    def Wakeup(self): pass
+
+
+class Screen(dbus.service.Object):
+    def __init__(self, bus, power): self.power, self.count, self.known = power, 0, set(); super().__init__(bus, "/com/canonical/Unity/Screen")
+    @dbus.service.method(SCREEN, in_signature="si", out_signature="b")
+    def setScreenPowerMode(self, mode, reason): return True
+    @dbus.service.method(SCREEN, out_signature="i")
+    def keepDisplayOn(self): self.count += 1; return self.count
+    @dbus.service.method(SCREEN, in_signature="i")
+    def removeDisplayOnRequest(self, id): pass
+    @dbus.service.method(SCREEN, in_signature="i", sender_keyword="who")
+    def setUserBrightness(self, brightness, who=None):
+        """Each program first sends the level it saved last time; it gets the phone's real level back instead"""
+        if who in self.known: return self.power.set_brightness(brightness)
+        self.known.add(who)
+        now = {"brightness": self.power.props[REPOWERD]["brightness"]}
+        GLib.timeout_add(500, lambda: self.power.PropertiesChanged(REPOWERD, dbus.Dictionary(now, signature="sv"), dbus.Array([], signature="s")))
+    @dbus.service.method(SCREEN, in_signature="b")
+    def userAutobrightnessEnable(self, enable): pass
+    @dbus.service.method(SCREEN, in_signature="ii")
+    def setInactivityTimeouts(self, poweroff, dim): pass
+    @dbus.service.method(SCREEN, in_signature="b")
+    def setTouchVisualizationEnabled(self, enabled): pass
+    @dbus.service.method(SCREEN, out_signature="b")
+    def getDoubleTapToWakeSupported(self): return False
+    @dbus.service.method(SCREEN, out_signature="b")
+    def getDoubleTapToWakeEnabled(self): return False
+    @dbus.service.method(SCREEN, in_signature="b")
+    def setDoubleTapToWakeEnabled(self, enable): pass
+    @dbus.service.signal(SCREEN, signature="ii")
+    def DisplayPowerStateChange(self, state, reason): pass
+
+
+class RepowerdSettings(dbus.service.Object):
+    I = REPOWERD + ".Settings"
+    @dbus.service.method(I, in_signature="ssi")
+    def SetInactivityBehavior(self, action, supply, timeout): pass
+    @dbus.service.method(I, in_signature="ss")
+    def SetLidBehavior(self, action, supply): pass
+    @dbus.service.method(I, in_signature="s")
+    def SetCriticalPowerBehavior(self, action): pass
+
+
+DBusGMainLoop(set_as_default=True)
+bus = dbus.SystemBus()
+network, power, repowerd = Network(bus), Power(bus), Repowerd(bus)
+keep = [Screen(bus, repowerd), RepowerdSettings(bus, "/com/lomiri/Repowerd/Settings")]
+for name in (REPOWERD, REPOWERD + ".Settings", SCREEN, UP, NM):
+    try: keep.append(dbus.service.BusName(name, bus, do_not_queue=True))
+    except dbus.DBusException as e: print("cannot answer as", name, e, file=sys.stderr, flush=True)
+network.watch()
+GLib.timeout_add_seconds(60, network.check)
+GLib.timeout_add_seconds(10, power.check)
+GLib.timeout_add_seconds(2, repowerd.check)
+GLib.MainLoop().run()

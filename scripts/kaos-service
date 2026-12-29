@@ -35,6 +35,7 @@ export DEV_DRM_CARD_MAJOR DEV_DRM_CARD_MINOR DEV_DRM_RENDER_MAJOR DEV_DRM_RENDER
 parse_distro_flag "$@"
 resolve_distro "${_DISTRO_ARG}"
 distro_manifest
+export ANDROID_TZ="$(getprop persist.sys.timezone 2>/dev/null)"
 # Export the resolved profile so the ns-entry.sh child (exec'd under
 # unshare/chroot below) inherits the distro's declared boot behavior.
 export PROFILE_MOUNTS_HOST PROFILE_UI PROFILE_KAOS_INIT PROFILE_MASK_EXTRA \
@@ -58,10 +59,10 @@ rootfs_ready() {
     return 1
 }
 
-# Beside Android, SailfishOS runs from an overlay so its installed files, which cold boot uses, are never written
+# Beside Android, SailfishOS and Ubuntu Touch run from an overlay so their installed files, which cold boot uses, are never written
 BRIGHTNESS_PID_FILE="/data/local/tmp/brightness-relay.pid"
 NOTIFY_PIPE="/dev/socket/kaos_notify"
-BESIDE_GID=100000
+BESIDE_GID="${PROFILE_BESIDE_GID:-100000}"
 BRIGHTNESS_PIPE="/dev/socket/kaos_brightness"
 AUDIO_BRIDGE_PID_FILE="/data/local/tmp/audio-bridge.pid"
 BESIDE_TOP="/data/.stowaway/.beside/$DISTRO_NAME"
@@ -321,7 +322,7 @@ start_namespace() {
 
     # Without its layer SailfishOS would start Android's hardware services a second time
     if [ "$PROFILE_BESIDE" = "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && ! beside_layer_ready; then
-        log "ERROR: ${DISTRO_NAME} has no beside-Android files; run kaos/scripts/sailfish/deploy.sh first."
+        log "ERROR: ${DISTRO_NAME} has no beside-Android files; run kaos/scripts/${DISTRO_NAME}/deploy.sh first."
         return 1
     fi
 
@@ -360,7 +361,7 @@ start_namespace() {
 
         # SailfishOS uses lipstick as compositor, not phosh. Skip phosh setup entirely.
         IS_SFOS=0
-        [ "$PROFILE_UI" = "sailfish" ] && IS_SFOS=1
+        case "$PROFILE_UI" in sailfish|lomiri) IS_SFOS=1 ;; esac
 
         if [ "$IS_SFOS" = "0" ]; then
             # Debian's gnome-core uses GNOME Shell/mutter, not phosh/phoc --
@@ -920,7 +921,7 @@ PHOCEOF
             fi
             fi
         else
-            log "SailfishOS detected — skipping phosh setup (lipstick is the SFOS compositor)"
+            log "${DISTRO_NAME} brings its own compositor — skipping phosh setup"
         fi
 
         # Docker-built rootfs tarballs ship the build container's resolv.conf (stale LAN nameserver); replace it

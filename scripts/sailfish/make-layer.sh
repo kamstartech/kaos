@@ -5,7 +5,7 @@ set -e
 SRC=$1; KALI=/data/.stowaway/kali; SF=/data/.stowaway/sailfish; TOP=/data/.stowaway/.beside/sailfish
 L=$TOP/layer.new
 [ -f "$SRC/kaos-hwc2.c" ] && [ -d "$SF/usr/lib64" ] && [ -d "$KALI/usr/lib/hybris" ] || { echo "sources, SailfishOS or Kali missing"; exit 1; }
-rm -rf "$L"; mkdir -p "$L/usr/lib64" "$TOP/upper" "$TOP/work"
+rm -rf "$L"; mkdir -p "$L/usr/lib64" "$TOP/upper" "$TOP/work"; chmod 755 "$TOP/upper"
 cp -r "$SRC"/layer/* "$L/"
 
 # Compile in Kali, which has the only toolchain on the phone

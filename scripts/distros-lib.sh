@@ -94,6 +94,7 @@ distro_manifest() {
     PROFILE_INSTALL_WRAPPERS="0"
     PROFILE_HALIUM="0"
     PROFILE_BESIDE="0"
+    PROFILE_BESIDE_GID=""
     PROFILE_GFX="mesa"
 
     [ -f "$profile_dir/generic.sh" ] && . "$profile_dir/generic.sh"

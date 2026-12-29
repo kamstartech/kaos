@@ -1,19 +1,17 @@
 #
-# Kaos distro profile: ubuntu-touch (aka ubuntu-touch / ubuntu_touch aliases)
+# Kaos distro profile: ubuntu-touch (alias ubuntu_touch)
 #
-# Ubuntu Touch is a Halium/Android-in-LXC distro, same division of labor as
-# Droidian: it mounts Android partitions itself inside the LXC container, so
-# the trampoline skips host-side partition binds and applies the
-# systemd-unified-cgroup cmdline override (trampoline.c L367, L539, L598).
-#
-# Matched by normalize_distro_name(1) for aliases ubuntu-touch, ubuntu_touch.
+# Beside Android it runs from an overlay without its own Android container; see scripts/ubuntu-touch/.
+# PROFILE_HALIUM only matters for a cold boot, where it mounts Android's partitions itself.
 
 PROFILE_MOUNTS_HOST=""
-PROFILE_UI="phosh"
-PROFILE_KAOS_INIT="1"
+PROFILE_UI="lomiri"
+PROFILE_KAOS_INIT="0"
 PROFILE_MASK_EXTRA=""
 PROFILE_PRESERVE_HAL="0"
 PROFILE_INIT_PRIORITY=""
 PROFILE_INSTALL_WRAPPERS="0"
 PROFILE_HALIUM="1"
-PROFILE_GFX="hwcomposer"
+PROFILE_GFX="none"
+PROFILE_BESIDE="1"
+PROFILE_BESIDE_GID="5500"

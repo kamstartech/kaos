@@ -89,7 +89,8 @@ The recommended option was used for each.
 - 2026-12-28: Proposed an allow list of services instead of only a block list.
 - 2026-12-28: Used an overlay and a replacement `libhwc2` instead of changing the display plugin, so cold boot shares nothing with it.
 - 2026-12-28: Locked the process ID limit at 65535 for all distros, after a higher limit froze Android's sound service.
+- 2026-12-29: The user chose to leave the camera as a known gap (TRD-038).
 
 ## Blockers
 
-- Camera: no frames through libhybris (TRD-038).
+- None. The camera is a known gap, see the decision log.

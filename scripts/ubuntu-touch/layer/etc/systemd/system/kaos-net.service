@@ -1,0 +1,8 @@
+[Unit]
+Description=Kaos: passes name lookups on to Android
+Before=network.target
+
+[Service]
+ExecStart=/usr/libexec/kaos/kaos-net
+Restart=always
+RestartSec=1

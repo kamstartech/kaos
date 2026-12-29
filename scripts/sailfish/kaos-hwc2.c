@@ -58,7 +58,8 @@ static listener *client;
 static int client_seq;
 static bool vsync_on, power_on = true;
 
-static struct { void *map; size_t size; int fd, stride, width, height; } slots[MAX_SLOTS];
+static struct { void *map; size_t size; int fd, stride, width, height; uint64_t id; } slots[MAX_SLOTS];
+static int slot_buffer[MAX_SLOTS], next_buffer;
 static struct { int fd; uint8_t *map; uint32_t inflight; } out[2] = {{-1}, {-1}};
 static int out_w, out_h, last_out = -1, sock = -1;
 static uint32_t seq;
@@ -209,29 +210,37 @@ void *hwc2_compat_device_get_display_by_id(void *dev, display_t d) { (void)dev; 
 void hwc2_compat_device_destroy_display(void *dev, void *d) { (void)dev; free(d); }
 config *hwc2_compat_display_get_active_config(void *d) {
     (void)d;
-    static config c = {0, 0, 1080, 2340, VSYNC_NS, 403.0f, 403.0f};
+    config c = {0, 0, 1080, 2340, VSYNC_NS, 403.0f, 403.0f}, *copy = malloc(sizeof c);
     const char *s = getenv("KAOS_DISPLAY_SIZE"), *p = getenv("KAOS_DISPLAY_DPI");
     if (s) sscanf(s, "%dx%d", &c.width, &c.height);
     if (p && atof(p) > 0) c.dpi_x = c.dpi_y = atof(p);
-    return &c;
+    if (copy) *copy = c; /* the caller frees it, as with the real library */
+    return copy;
 }
 int hwc2_compat_display_set_client_target(void *d, uint32_t slot, window_buffer *b, int32_t fence, int32_t space) {
     (void)d; (void)space;
     if (fence >= 0) { struct pollfd p = {fence, POLLIN, 0}; if (poll(&p, 1, 1000) <= 0) LOG("GPU fence timed out"); close(fence); }
     if (slot >= MAX_SLOTS) return 1;
     pthread_mutex_lock(&lock);
-    if (b) {
-        if (slots[slot].map) { munmap(slots[slot].map, slots[slot].size); close(slots[slot].fd); slots[slot].map = NULL; }
-        if (b->handle && b->handle->num_fds > 0) {
-            size_t n = (size_t)b->stride * b->height * 4;
+    if (b && b->handle && b->handle->num_fds > 0) {
+        /* Mir sends every buffer through slot 0, so buffers are recognised by their handle's contents */
+        uint64_t id = 1469598103934665603ULL ^ (uintptr_t)b->handle;
+        for (int i = 0; i < b->handle->num_fds + b->handle->num_ints; i++) id = (id ^ (uint32_t)b->handle->data[i]) * 1099511628211ULL;
+        int n = 0;
+        while (n < MAX_SLOTS && !(slots[n].map && slots[n].id == id)) n++;
+        if (n == MAX_SLOTS) {
+            n = next_buffer; next_buffer = (next_buffer + 1) % MAX_SLOTS;
+            if (slots[n].map) { munmap(slots[n].map, slots[n].size); close(slots[n].fd); slots[n].map = NULL; }
+            size_t size = (size_t)b->stride * b->height * 4;
             int fd = dup(b->handle->data[0]);
-            void *m = mmap(NULL, n, PROT_READ, MAP_SHARED, fd, 0);
+            void *m = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
             if (m == MAP_FAILED) { LOG("cannot read a frame buffer: %s", strerror(errno)); close(fd); }
-            else { slots[slot].map = m; slots[slot].size = n; slots[slot].fd = fd; slots[slot].stride = b->stride; slots[slot].width = b->width; slots[slot].height = b->height; }
-            LOG("buffer %u: %dx%d stride %d format %d", slot, b->width, b->height, b->stride, b->format);
+            else { slots[n].map = m; slots[n].size = size; slots[n].fd = fd; slots[n].stride = b->stride; slots[n].width = b->width; slots[n].height = b->height; slots[n].id = id; }
+            LOG("buffer %d: %dx%d stride %d format %d", n, b->width, b->height, b->stride, b->format);
         }
+        slot_buffer[slot] = n;
     }
-    show_slot(slot);
+    show_slot(slot_buffer[slot]);
     pthread_mutex_unlock(&lock);
     return 0;
 }

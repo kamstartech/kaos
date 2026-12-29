@@ -1,0 +1,12 @@
+[Unit]
+Description=Kaos stand-in for NetworkManager, repowerd and UPower beside Android
+Requires=dbus.service
+After=dbus.service
+Before=lightdm.service systemd-user-sessions.service
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.NetworkManager
+ExecStart=/usr/libexec/kaos/kaos-standins
+Restart=always
+RestartSec=1

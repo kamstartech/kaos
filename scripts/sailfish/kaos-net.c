@@ -5,11 +5,15 @@
  * 2. Answers as connman, so apps know whether the phone is online. Android
  *    stays in charge: nothing here can change a network.
  *
+ * Ubuntu Touch uses only the first part (-DDNS_ONLY).
+ *
  * gcc -O2 -Wall -o kaos-net kaos-net.c $(pkg-config --cflags dbus-1) -ldbus-1 -lpthread
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#ifndef DNS_ONLY
 #include <dbus/dbus.h>
+#endif
 #include <ifaddrs.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
@@ -126,6 +130,9 @@ static void *dns_loop(void *arg) {
     return NULL;
 }
 
+#ifdef DNS_ONLY
+int main(void) { dns_loop(NULL); return 1; }
+#else
 /* --- connman --- */
 static DBusConnection *bus;
 static struct { bool online; const char *type; char iface[IF_NAMESIZE], address[INET_ADDRSTRLEN]; uint8_t strength; } net, old;
@@ -325,3 +332,4 @@ int main(void) {
         if (!dbus_connection_read_write(bus, 0)) return 1;
     }
 }
+#endif

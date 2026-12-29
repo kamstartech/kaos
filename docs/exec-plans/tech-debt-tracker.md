@@ -1403,6 +1403,8 @@ This is the same lesson `SERVICE_ALLOWLIST` already taught this project once (se
 
 ### TRD-042: HybridOS Halium LXC guest — `droid-hal-init` as Ubuntu Touch's Android container (Open, deep progress)
 
+**2026-12-29:** Ubuntu Touch now runs beside Android without this container ([plan](active/ubuntu-touch-beside-android.md)). What follows is about cold boot only.
+
 **This is a distinct initiative from TRD-041.** TRD-041 (`harbour-containers`) is the "flip" — SailfishOS hosts a full, real Android userspace (zygote, system_server, apps) inside an LXC guest it drives. TRD-042 is the opposite direction: Ubuntu Touch owns the seat, and a Halium-style guest provides just the Android hardware layer (HALs, `surfaceflinger`, `rild`, `servicemanager`, `mediaserver`) over binder, with zygote/system_server/launcher explicitly *not* the point — real upstream Halium behavior, per explicit user direction ("get ubuntu touch to work the way upstream has made it" first, unify later). Both share the exact same `droid-hal-init` binary (`system/core/init/Android.bp`'s `droid_hal_init` target, `-DHYBRIS_BUILD -DSYSTEMD_SELINUX`) — this was confirmed at the source level this session, not assumed.
 
 **Architecture as it stands (2026-07-31), all confirmed live via kmsg, not guessed:**

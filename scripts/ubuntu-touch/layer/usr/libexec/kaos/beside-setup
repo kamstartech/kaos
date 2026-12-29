@@ -1,0 +1,24 @@
+# Sourced by ns-entry.sh just before Ubuntu Touch's systemd starts beside Android
+# No display, terminals or sound hardware: Android drives those
+rm -rf /dev/dri /dev/tty0 /dev/tty1 /dev/tty7 /dev/snd
+umount -l /mnt/android-dev-snd 2>/dev/null
+# Mir gives up if it lists an input device it cannot open, so list only the Kaos touchscreen
+for n in /sys/class/input/event*/device/name; do
+    [ "$(cat "$n" 2>/dev/null)" = "kaos-touch" ] || continue
+    ev=${n#/sys/class/input/}; ev=${ev%%/*}; evdir=$(readlink "/sys/class/input/$ev"); indir=${evdir%/*}
+    mount -t tmpfs -o size=64k,mode=755 tmpfs /sys/class/input && ln -s "$evdir" "/sys/class/input/$ev" && ln -s "$indir" "/sys/class/input/${indir##*/}" && log "Only $ev is listed as input"
+    break
+done
+# Same time zone as Android
+tz=$ANDROID_TZ
+[ -n "$tz" ] && [ -f "/usr/share/zoneinfo/$tz" ] && ln -sfn "/usr/share/zoneinfo/$tz" /etc/writable/localtime && echo "$tz" > /etc/writable/timezone
+# The user has another number here than in the image, see make-layer.sh
+[ "$(stat -c %u /home/phablet)" = 5500 ] || chown -R 5500:5500 /home/phablet
+# Only the private cgroup tree under /sys stays writable
+mount -o remount,ro,bind /sys && log "/sys is read-only"
+mount --bind /proc/sys /proc/sys && mount -o remount,ro,bind /proc/sys && log "/proc/sys is read-only"
+# systemd's own messages go here until the journal is up; Android's kernel log is left alone
+: > /run/kaos-systemd.log && ln -sf /run/kaos-systemd.log /dev/kmsg
+export SYSTEMD_LOG_TARGET=journal-or-kmsg
+# Rights over the network, clock and modules are dropped for everything inside
+INIT_WRAPPER=/usr/libexec/kaos/kaos-dropcaps
