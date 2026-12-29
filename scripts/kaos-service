@@ -4,6 +4,9 @@
 # Manages: Namespace lifecycle, mounts, and status detection
 # Supports: Multi-distro via distros-lib.sh (HybridOS mode) or official Kali paths
 
+# kaos-rootd starts this with 077, which would hide the settings written below from the distro's own user
+umask 022
+
 # === Load Distro Library ===
 SCRIPT_DIR=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
 if [ -f "${SCRIPT_DIR}/distros-lib.sh" ]; then
@@ -416,6 +419,7 @@ ENVEOF
 ExecStart=
 ExecStart=/usr/bin/gnome-shell --headless --virtual-monitor $DISPLAY_SIZE
 GNOMEEOF
+                    chmod 755 "$SHELL_DROPIN"; chmod 644 "$SHELL_DROPIN/kaos.conf"
                     # Default only: a scale picked in Settings goes to ~/.config/monitors.xml and wins
                     if [ ! -f "$CHROOT/etc/xdg/monitors.xml" ]; then
                         cat > "$CHROOT/etc/xdg/monitors.xml" << GNOMEEOF
@@ -907,6 +911,12 @@ PHOCEOF
             fi
         else
             log "${DISTRO_NAME} brings its own compositor — skipping phosh setup"
+        fi
+
+        # Follow Android's time zone; systems with a layer do this themselves
+        if [ "$PROFILE_BESIDE" != "1" ] && [ -n "$ANDROID_TZ" ] && [ -f "$CHROOT/usr/share/zoneinfo/$ANDROID_TZ" ]; then
+            ln -sfn "/usr/share/zoneinfo/$ANDROID_TZ" "$CHROOT/etc/localtime"
+            [ ! -f "$CHROOT/etc/timezone" ] || echo "$ANDROID_TZ" > "$CHROOT/etc/timezone"
         fi
 
         # Docker-built rootfs tarballs ship the build container's resolv.conf (stale LAN nameserver); replace it
