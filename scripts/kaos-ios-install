@@ -180,7 +180,8 @@ mkdir -p "$IOS_DIR"; : > "$MARK" || fail "The phone's storage can't be written t
 # Left by an install that was stopped while unpacking
 rm -rf "$IOS_DIR/root" "$IOS_DIR/disks"
 have=$(du -sk "$FW" 2>/dev/null | cut -f1)
-free=$(df -k /data | awk 'END { print $4 }')
+# Not df: as root it also counts what Android keeps for itself, which the unpacker can't use
+free=$(stat -f -c '%a %S' /data | awk '{ printf "%.0f", $1 * $2 / 1024 }')
 [ $((free + ${have:-0})) -ge $NEED_KB ] || fail "There isn't enough free space: iOS needs 36 GB while it installs."
 
 download
