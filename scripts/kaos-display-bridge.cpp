@@ -239,7 +239,7 @@ struct Renderer {
     // Texture storage is allocated once per size change and updated with
     // glTexSubImage2D afterwards — glTexImage2D per frame would reallocate
     // GPU storage every frame.
-    void draw_frame(const uint8_t *rgba, int w, int h) {
+    void draw_frame(const uint8_t *rgba, int w, int h, int screen_w, int screen_h) {
         static const GLfloat verts[] = {
             // x,    y,     u,    v
             -1.0f,  1.0f,  0.0f, 0.0f,
@@ -248,7 +248,8 @@ struct Renderer {
              1.0f, -1.0f,  1.0f, 1.0f,
         };
 
-        glViewport(0, 0, w, h);
+        // Fill the screen even when the picture has another size (iOS draws at 1170x2532)
+        glViewport(0, 0, screen_w, screen_h);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
@@ -784,7 +785,8 @@ int main() {
             }
         }
 
-        if (link_client_idx >= 0 && (fds[link_client_idx].revents & (POLLIN | POLLHUP | POLLERR))) {
+        // A client accepted just above has not been polled yet, so only read the one that was
+        if (link_client_idx >= 0 && link_client_fd == fds[link_client_idx].fd && (fds[link_client_idx].revents & (POLLIN | POLLHUP | POLLERR))) {
             uint8_t cmd;
             ssize_t n = recv(link_client_fd, &cmd, 1, 0);
             if (n > 0) {
@@ -861,7 +863,7 @@ int main() {
                     void *px = mmap(nullptr, px_size, PROT_READ, MAP_SHARED, frame_fd, 0);
                     if (px != MAP_FAILED) {
                         if (visible && renderer_ready) {
-                            renderer.draw_frame((const uint8_t *)px, hdr.width, hdr.height);
+                            renderer.draw_frame((const uint8_t *)px, hdr.width, hdr.height, display_width, display_height);
                             eglSwapBuffers(egl_display, egl_surface);
                             if (timing) {
                                 double t_blit = now_ms();
@@ -911,6 +913,8 @@ int main() {
         }
     }
 
+    // Otherwise the AI key would keep going to a picture that is gone
+    property_set("sys.kaos.display_shown", "0");
     touch.disable();
     if (touch.touch_fd >= 0) close(touch.touch_fd);
     if (frame_conn_fd >= 0) close(frame_conn_fd);

@@ -30,6 +30,14 @@ LOCAL_SHARED_LIBRARIES  := libaaudio liblog
 LOCAL_CFLAGS            := -Wall -Werror
 include $(BUILD_EXECUTABLE)
 
+# kaos-ios-bridge — joins iOS's screen and touch to kaos-display-bridge.
+include $(CLEAR_VARS)
+LOCAL_MODULE            := kaos-ios-bridge
+LOCAL_MODULE_TAGS       := optional
+LOCAL_SRC_FILES         := kaos-ios-bridge.c
+LOCAL_CFLAGS            := -Wall -Werror
+include $(BUILD_EXECUTABLE)
+
 # kaos-display-ctl — CLI to send show/hide/quit to kaos-display-bridge.
 include $(CLEAR_VARS)
 LOCAL_MODULE            := kaos-display-ctl

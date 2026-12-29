@@ -70,6 +70,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 1. **Ubuntu Touch.** Test sound by ear, the microphone and a long sleep. Try it without the `CLONE_PIDFD` workaround.
 2. **SailfishOS.** Test a long sleep and how sound sounds. Camera waits for TRD-038.
 3. **Kali.** Try a cold boot with libhybris graphics.
+4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture and the AI key work. Next: commit it, and test the side-button wake. Open: swiping isn't smooth yet, one early start stalled, and there is no sound ([plan](exec-plans/active/ios-beside-android.md)).
 
 ## Waiting on a build
 
@@ -80,6 +81,8 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | Kernel: `MADV_FREE` refuses shared memory without swap too; iDroid relies on it. The other failures in its 134 on-phone tests don't affect iOS | Flashed 2026-12-29 (build 75). All 23 checks of `scripts/kaos-process-test.c` pass, and so does iDroid's memory test | 2026-12-29 |
 | Kernel: ext4 hole punching (`FALLOC_FL_PUNCH_HOLE`), which Google switched off for CVE-2015-8839, is back behind `/sys/fs/ext4/<disk>/punch_hole`, off by default | Flashed 2026-12-29 (build 75). `scripts/kaos-punch-hole-test.c` passes on a disk image and `e2fsck` finds no damage. Not tested on encrypted files; still off for `/data` (`sda22`) | 2026-12-29 |
 | Kernel: `clone(CLONE_PIDFD)` accepts any value in the pidfd slot, as mainline does | Flashed 2026-12-29 and tested. Ubuntu Touch still loads the workaround in `kaos-fixes.so`, which can now be tried without | 2026-12-29 |
+| `PhoshApp`, `kaos-display-bridge`: the AI key closes the picture after the phone was locked and woken | Installed and tested 2026-12-29: normal press, after a lock, and after three quick locks | 2026-12-29 |
+| iOS card: `kaos-ios`, `kaos-ios-bridge`, `kaos-service`, `distros-lib.sh`, `kaos-display-bridge` (scales any picture to the screen), `PhoshApp` | Installed 2026-12-29. Start, Stop, Connect and the details page work, with the real battery level and Android's time zone. If iOS ends by itself the picture closes and the AI key goes back to Android | 2026-12-29 |
 | Ubuntu Touch beside Android: `kaos-service`, `distros-lib.sh`, distro profile | Pushed to the phone's `/system`, not in a ROM build. The layer is installed by `scripts/ubuntu-touch/deploy.sh`, which no ROM build runs | 2026-12-29 |
 | `kaos-hwc2.c`: keeps frame buffers mapped instead of mapping each frame | In the phone's SailfishOS and Ubuntu Touch layers | 2026-12-29 |
 | `kaos-service`: process ID limit locked at 65535 for every distro | Pushed to the phone's `/system`, not in a ROM build. Checked with Kali and SailfishOS | 2026-12-28 |

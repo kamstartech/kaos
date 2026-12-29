@@ -16,6 +16,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/scripts/kaos-bridge:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-bridge \
     $(LOCAL_PATH)/scripts/kaos-service:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-service \
+    $(LOCAL_PATH)/scripts/kaos-ios:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-ios \
     $(LOCAL_PATH)/scripts/kaos-starter:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-starter \
     $(LOCAL_PATH)/scripts/kaos-initializer:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-initializer \
     $(LOCAL_PATH)/scripts/kaos-chroot-install:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-chroot-install \
@@ -52,6 +53,7 @@ PRODUCT_PACKAGES += \
     unshare_kaos \
     kaos-display-bridge \
     kaos-audio-bridge \
+    kaos-ios-bridge \
     kaos-display-ctl
 
 # LibHybris compat layers (external/libhybris/compat/*/Android.mk). All six

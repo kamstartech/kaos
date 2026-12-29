@@ -33,6 +33,10 @@ export DEV_DRM_CARD_MAJOR DEV_DRM_CARD_MINOR DEV_DRM_RENDER_MAJOR DEV_DRM_RENDER
 
 # === Parse --distro flag ===
 parse_distro_flag "$@"
+# iOS is not a rootfs with its own namespace, so it has its own controller
+if [ "$_DISTRO_ARG" = "ios" ]; then
+    exec /system/bin/sh "${SCRIPT_DIR}/kaos-ios" $_REMAINING_ARGS
+fi
 resolve_distro "${_DISTRO_ARG}"
 distro_manifest
 export ANDROID_TZ="$(getprop persist.sys.timezone 2>/dev/null)"
@@ -271,31 +275,6 @@ do_detect() {
 }
 
 # === Start Namespace ===
-# Returns "<distro> <pid>" for a live namespace of ANY distro, or empty if
-# none is running. Namespace PID files are kaos-<distro>.pid; the helper
-# daemon PID files (kaos-input.pid, kaos-display-bridge.pid) are global and
-# deliberately excluded.
-# PID files outlive reboots, so also check the PID wasn't reused by another program
-namespace_alive() {
-    [ -n "$1" ] && kill -0 "$1" 2>/dev/null && grep -qa unshare_kaos "/proc/$1/cmdline" 2>/dev/null
-}
-
-running_namespace() {
-    for _pf in /data/local/tmp/kaos-*.pid; do
-        [ -f "$_pf" ] || continue
-        case "$_pf" in
-            *kaos-input.pid|*kaos-display-bridge.pid) continue ;;
-        esac
-        _pid=$(cat "$_pf" 2>/dev/null)
-        if namespace_alive "$_pid"; then
-            _d=$(basename "$_pf" .pid); _d=${_d#kaos-}
-            echo "$_d $_pid"
-            return 0
-        fi
-    done
-    return 1
-}
-
 start_namespace() {
     # Only one namespace may run at a time. Namespace PID files are per-distro
     # (kaos-<distro>.pid), so a per-distro check alone would let a second

@@ -1,0 +1,254 @@
+#!/system/bin/sh
+# Kaos iOS controller: runs iOS beside Android with iDroid's engine (ikernel).
+# Location: /system/bin/kaos-ios, called by "kaos-service --distro ios <command>"
+# Plan and test results: docs/exec-plans/active/ios-beside-android.md
+
+SCRIPT_DIR=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
+# The root bridge's own context may not do all of this
+case "$(id -Z 2>/dev/null)" in
+    u:r:su:s0*) ;;
+    *) [ -z "$KAOS_IOS_SU" ] && KAOS_IOS_SU=1 exec runcon u:r:su:s0 /system/bin/sh "$SCRIPT_DIR/kaos-ios" "$@" ;;
+esac
+. "${SCRIPT_DIR}/distros-lib.sh"
+umask 022
+
+DISTRO_NAME="ios"
+IOS_DIR="${KAOS_IOS_DIR:-/data/local/tmp/idroid}"
+LIBS="$IOS_DIR/app/lib/arm64-v8a"
+PANEL="$IOS_DIR/tmp/panel.sock"
+BATTERY="$IOS_DIR/tmp/battery.sock"
+BRIDGE="$SCRIPT_DIR/kaos-ios-bridge"
+PID_FILE="/data/local/tmp/kaos-ios.pid"
+HELPERS="/data/local/tmp/kaos-ios.helpers"      # "<pid> <word its command line must contain>" per line
+LOCK="/data/local/tmp/kaos-ios.lock"
+DISPLAY_BRIDGE_PID_FILE="/data/local/tmp/kaos-display-bridge.pid"
+LOG_FILE="/data/adb/kaos-service.log"
+WAKE_LOCK="kaos-ios"
+MIN_FREE_KB=200000
+: "${DEV_DISPLAY_SIZE:=1080x2340}"
+# WIDTHxHEIGHT@SCALE; 1170x2532@3 is sharper, but the graphics chip can not keep up
+IOS_DISPLAY="${KAOS_IOS_DISPLAY:-780x1688@2}"
+IOS_REFRESH="${KAOS_IOS_REFRESH:-60}"
+
+log() { dlog "$1"; }
+
+installed() {
+    [ -x "$IOS_DIR/ikernel" ] && [ -f "$IOS_DIR/root/sbin/launchd" ] && [ -f "$LIBS/libgpuhost.so" ]
+}
+
+version() {
+    v=$(grep -a -A1 '<key>ProductVersion</key>' "$IOS_DIR/root/System/Library/CoreServices/SystemVersion.plist" 2>/dev/null | sed -n 's/.*<string>\([0-9.]*\)<.*/\1/p')
+    echo "iOS${v:+ $v}"
+}
+
+take_lock() {
+    n=0
+    until mkdir "$LOCK" 2>/dev/null; do
+        holder=$(cat "$LOCK/pid" 2>/dev/null)
+        if [ -n "$holder" ] && ! grep -qa kaos-ios "/proc/$holder/cmdline" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+        n=$((n + 1))
+        [ $n -gt 60 ] && { log "ERROR: another iOS start or stop is still busy."; return 1; }
+        sleep 1
+    done
+    echo $$ > "$LOCK/pid"
+}
+
+free_lock() { rm -rf "$LOCK"; }
+
+# iOS's device-pairing service listens on every network; keep it on this phone only
+port_rule() {
+    for t in iptables ip6tables; do
+        if [ "$1" = on ]; then
+            $t -w 5 -C INPUT ! -i lo -p tcp --dport 62078 -j DROP 2>/dev/null || $t -w 5 -I INPUT ! -i lo -p tcp --dport 62078 -j DROP || return 1
+        else
+            while $t -w 5 -D INPUT ! -i lo -p tcp --dport 62078 -j DROP 2>/dev/null; do :; done
+        fi
+    done
+}
+
+# Stays on until the phone restarts: turning it off ran at about 1 MB a second
+zram_on() {
+    grep -q zram0 /proc/swaps && return 0
+    [ "$(cat /sys/block/zram0/disksize 2>/dev/null)" = 0 ] || { log "zram0 is missing or in use, starting iOS without compressed memory"; return 0; }
+    if ! { echo 4096M > /sys/block/zram0/disksize && mkswap /dev/block/zram0 > /dev/null && swapon /dev/block/zram0; }; then
+        echo 1 > /sys/block/zram0/reset
+        log "Could not turn on compressed memory, iOS will be slower"
+    fi
+}
+
+route() { ip route get 1.1.1.1 2>/dev/null | head -1 | sed 's/ uid .*//'; }
+
+bytes() { for b in "$@"; do printf "\\$(printf %03o "$b")"; done; }
+
+# ikernel reads two files: network-v4 (address, mask, gateway, flags) and network-dns (one server per line)
+write_network() {
+    r=$(route); dev=$(echo "$r" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+    : > "$IOS_DIR/network-v4.tmp"; : > "$IOS_DIR/network-dns.tmp"
+    if [ -n "$dev" ]; then
+        gw=$(echo "$r" | sed -n 's/.* via \([0-9.]*\).*/\1/p')
+        cidr=$(ip -4 addr show dev "$dev" | sed -n 's/.*inet \([0-9.]*\)\( peer [0-9.]*\)\{0,1\}\/\([0-9]*\).*/\1 \3/p' | head -1)
+        addr=${cidr% *}; bits=${cidr#* }
+        index=$(cat "/sys/class/net/$dev/ifindex")
+        case "$dev" in wlan*) flags=39 ;; *) flags=109 ;; esac
+        mask=""
+        for i in 0 1 2 3; do
+            n=$((bits - i * 8)); [ $n -gt 8 ] && n=8; [ $n -lt 0 ] && n=0
+            mask="$mask $((256 - (1 << (8 - n))))"
+        done
+        [ -n "$addr" ] && bytes $(echo "$addr" | tr . ' ') $mask $(echo "${gw:-0.0.0.0}" | tr . ' ') \
+            $((index >> 16 & 255)) $((index >> 8 & 255)) $((index & 255)) $flags > "$IOS_DIR/network-v4.tmp"
+        dns=$(dumpsys connectivity | grep -E "InterfaceName: $dev " | grep -m1 DnsAddresses | sed 's/.*DnsAddresses: \[\([^]]*\)\].*/\1/' | tr ',' '\n' | tr -d ' /' | sed 's/%.*//' | grep .)
+        { echo "$dns" | grep -v : | head -4; echo "$dns" | grep : | head -4; } > "$IOS_DIR/network-dns.tmp"
+    fi
+    for f in network-dns network-v4; do
+        chown shell:shell "$IOS_DIR/$f.tmp"; chmod 600 "$IOS_DIR/$f.tmp"; mv "$IOS_DIR/$f.tmp" "$IOS_DIR/$f"
+    done
+    log "iOS network: ${dev:-offline}"
+}
+
+# iOS reads its time zone from this link when it starts
+write_time_zone() {
+    zone=$(getprop persist.sys.timezone)
+    case "$zone" in ""|/*|*..*|*[!A-Za-z0-9/_+-]*) log "No usable time zone ('$zone'), iOS keeps its own"; return 0 ;; esac
+    [ -f "$IOS_DIR/root/usr/share/zoneinfo.default/$zone" ] || { log "iOS does not know the time zone $zone"; return 0; }
+    link="$IOS_DIR/root/private/var/db/timezone/localtime"
+    ln -sfn "/var/db/timezone/zoneinfo/$zone" "$link" && chown -h shell:shell "$link" || log "Could not set iOS's time zone"
+}
+
+as_shell() { "$BRIDGE" --run "$@"; }
+
+# Parts of iDroid's app that a fresh iOS folder does not have yet
+prepare() {
+    mkdir -p "$IOS_DIR/tmp"; chown shell:shell "$IOS_DIR/tmp"; chmod 700 "$IOS_DIR/tmp"
+    b="$IOS_DIR/root/System/Library/Extensions/reims-graphics.bundle"
+    [ -d "$b" ] || { cp -r "$IOS_DIR/app/assets/gpu/reims-graphics.bundle" "$b" && chown -R shell:shell "$b" && chmod -R go-w "$b"; } || return 1
+    new=0
+    for f in "$IOS_DIR"/app/assets/daemons/*; do
+        [ -f "$f" ] || continue
+        t="$IOS_DIR/root/usr/libexec/${f##*/}"
+        [ -e "$t" ] || { cp "$f" "$t" && chown shell:shell "$t" && chmod 755 "$t" && new=1; } || return 1
+    done
+    [ $new = 0 ] || (cd "$IOS_DIR" && as_shell ./fwprep job -root root) || return 1
+}
+
+ios_alive() { [ -f "$PID_FILE" ] && namespace_alive "$(cat "$PID_FILE")"; }
+
+add_helper() { echo "$1 $2" >> "$HELPERS"; }
+
+start_ios() {
+    if other=$(running_namespace); then
+        if [ "${other%% *}" = ios ]; then log "iOS is already running (PID ${other##* })."
+        else log "ERROR: '${other%% *}' namespace already running (PID ${other##* }); only one may run at a time. Stop it first."; fi
+        return 1
+    fi
+    installed || { log "ERROR: no iOS in $IOS_DIR."; return 1; }
+    [ -x "$BRIDGE" ] || { log "ERROR: $BRIDGE is missing."; return 1; }
+    cleanup
+    prepare || { log "ERROR: could not prepare the iOS folder."; return 1; }
+    port_rule on || { log "ERROR: could not block iOS's pairing port, not starting."; cleanup; return 1; }
+
+    log "Starting iOS: closing background apps to free memory..."
+    am kill-all
+    zram_on
+    write_network
+    write_time_zone
+    echo "$WAKE_LOCK" > /sys/power/wake_lock
+
+    cd "$IOS_DIR" || return 1
+    # Android may close iOS before its own apps when memory runs out
+    ( echo 500 > /proc/self/oom_score_adj
+      export HOME="$IOS_DIR" TMPDIR="$IOS_DIR/tmp" LD_LIBRARY_PATH="$LIBS"
+      # sysmem: tiled drawing on the Adreno 630 leaves specks on icons
+      exec setsid "$BRIDGE" --run "$LIBS/libgpuhost.so" -v --env TU_DEBUG=sysmem --driver "$LIBS" @idroid-gpu
+    ) > gpu-host.log 2>&1 < /dev/null &
+    n=0
+    until grep -q "listening on" gpu-host.log; do
+        n=$((n + 1))
+        [ $n -gt 100 ] && { log "ERROR: iOS's graphics helper did not start, see $IOS_DIR/gpu-host.log"; cleanup; return 1; }
+        sleep 0.1
+    done
+
+    env=""
+    for v in CA_DISABLE_PRECOMPILED_PIPELINES CA_DISABLE_COMPRESSED_CG_IMAGES RB_DISABLE_GPU CA_DISABLE_COMPUTE_BLUR \
+             CA_DISABLE_BACKDROP_COMPUTE CA_DISABLE_COMPUTE_COPY_BASE_MIP CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR CA_VIBRANT_CLAMP_LIMIT; do
+        env="$env --system-env $v=1"
+    done
+    # Before iOS, which waits up to 2 seconds for its first battery level
+    setsid "$BRIDGE" "$PANEL" "$DEV_DISPLAY_SIZE" "$BATTERY" > "$IOS_DIR/bridge.log" 2>&1 < /dev/null &
+    add_helper $! kaos-ios-bridge
+    # A socket file, not --panel-port: any app on the phone could watch and control iOS through a port
+    ( echo 500 > /proc/self/oom_score_adj
+      export HOME="$IOS_DIR" TMPDIR="$IOS_DIR/tmp"
+      exec setsid "$BRIDGE" --run ./ikernel --root root --panel-port 0 --panel-socket "$PANEL" --battery-socket "$BATTERY" --phone-display "$IOS_DISPLAY" --refresh "$IOS_REFRESH" \
+          --gpu @idroid-gpu --gpu-not cameracaptured $env /sbin/launchd
+    ) > boot.log 2>&1 < /dev/null &
+    pid=$!
+    sleep 2
+    namespace_alive "$pid" || { log "ERROR: iOS stopped immediately, see $IOS_DIR/boot.log"; cleanup; return 1; }
+    echo "$pid" > "$PID_FILE"; chmod 644 "$PID_FILE"
+
+    setsid /system/bin/kaos-display-bridge > "$IOS_DIR/display-bridge.log" 2>&1 < /dev/null &
+    echo $! > "$DISPLAY_BRIDGE_PID_FILE"; add_helper $! kaos-display-bridge
+    setsid /system/bin/sh "$SCRIPT_DIR/kaos-ios" guard "$pid" > /dev/null 2>&1 < /dev/null &
+    add_helper $! kaos-ios
+    log "iOS started. Host PID: $pid"
+}
+
+# PIDs whose program file starts with this path; toybox's pkill -f also hit unrelated programs
+running_from() {
+    ls -l /proc/[0-9]*/exe 2>/dev/null | sed -n "s|.* /proc/\([0-9]*\)/exe -> $1.*|\1|p" | grep .
+}
+
+# Stops everything a start leaves behind; safe to run when nothing is there
+cleanup() {
+    n=0; while p=$(running_from "$IOS_DIR/ikernel") && [ $n -lt 20 ]; do kill -9 $p 2>/dev/null; sleep 0.2; n=$((n + 1)); done
+    p=$(running_from "$LIBS/") && kill -TERM $p
+    n=0; while p=$(running_from "$LIBS/") && [ $n -lt 12 ]; do sleep 0.3; n=$((n + 1)); done
+    [ -n "$p" ] && kill -9 $p
+    if [ -f "$HELPERS" ]; then
+        while read -r p word; do
+            { [ "$p" = "$$" ] || ! grep -qa -- "$word" "/proc/$p/cmdline" 2>/dev/null; } && continue
+            kill -TERM "$p"; n=0
+            while kill -0 "$p" 2>/dev/null && [ $n -lt 10 ]; do sleep 0.1; n=$((n + 1)); done
+            kill -9 "$p" 2>/dev/null
+            case "$word" in
+                kaos-display-bridge) rm -f "$DISPLAY_BRIDGE_PID_FILE"; setprop sys.kaos.display_shown 0 ;;
+                kaos-ios-bridge) rm -f /dev/socket/kaos_input.sock ;;
+            esac
+        done < "$HELPERS"
+        rm -f "$HELPERS"
+    fi
+    rm -f "$PID_FILE" "$PANEL" "$BATTERY"
+    port_rule off
+    echo "$WAKE_LOCK" > /sys/power/wake_unlock 2>/dev/null
+}
+
+# Runs beside iOS: follows network changes, stops iOS before memory runs out, cleans up if it ends by itself
+guard() {
+    low=0; last=$(route)
+    while namespace_alive "$1"; do
+        sleep 5
+        now=$(route)
+        [ "$now" = "$last" ] || { last=$now; port_rule on; write_network; }
+        free=$(sed -n 's/^MemAvailable: *\([0-9]*\) .*/\1/p' /proc/meminfo)
+        [ "$free" -lt $MIN_FREE_KB ] && low=$((low + 1)) || low=0
+        [ $low -ge 6 ] && { log "Memory is critically low, stopping iOS"; break; }
+    done
+    take_lock || return 1
+    # A stop or restart that got here first has already changed the PID file
+    [ "$(cat "$PID_FILE" 2>/dev/null)" = "$1" ] && { log "iOS ended; cleaning up"; cleanup; }
+    free_lock
+}
+
+case "$1" in
+    start) take_lock && { start_ios; r=$?; free_lock; exit $r; } ;;
+    stop|reap) take_lock && { log "Stopping iOS..."; cleanup; log "iOS stopped."; free_lock; } ;;
+    restart) take_lock && { cleanup; start_ios; r=$?; free_lock; exit $r; } ;;
+    status)
+        if ios_alive; then echo "Active (PID $(cat "$PID_FILE"))"
+        elif other=$(running_namespace); then echo "Inactive (but '${other%% *}' namespace is running, PID ${other##* })"
+        else echo "Inactive"; fi ;;
+    version) installed && version || { echo "Not installed"; exit 1; } ;;
+    guard) guard "$2" ;;
+    *) echo "Usage: kaos-service --distro ios {start|stop|restart|status|reap|version}"; exit 1 ;;
+esac

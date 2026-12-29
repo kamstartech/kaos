@@ -403,6 +403,32 @@ distro_exists() {
     grep -q "^\[$distro\]" "$DISTROS_CONF"
 }
 
+# === Running Namespace ===
+# Returns "<distro> <pid>" for a live namespace of ANY distro, or empty if
+# none is running. Namespace PID files are kaos-<distro>.pid; the helper
+# daemon PID files (kaos-input.pid, kaos-display-bridge.pid) are global and
+# deliberately excluded.
+# PID files outlive reboots, so also check the PID wasn't reused by another program (ikernel is iOS, see kaos-ios)
+namespace_alive() {
+    [ -n "$1" ] && kill -0 "$1" 2>/dev/null && grep -qaE "unshare_kaos|^\./ikernel" "/proc/$1/cmdline" 2>/dev/null
+}
+
+running_namespace() {
+    for _pf in /data/local/tmp/kaos-*.pid; do
+        [ -f "$_pf" ] || continue
+        case "$_pf" in
+            *kaos-input.pid|*kaos-display-bridge.pid) continue ;;
+        esac
+        _pid=$(cat "$_pf" 2>/dev/null)
+        if namespace_alive "$_pid"; then
+            _d=$(basename "$_pf" .pid); _d=${_d#kaos-}
+            echo "$_d $_pid"
+            return 0
+        fi
+    done
+    return 1
+}
+
 # === Parse --distro Flag ===
 # Extracts distro name from command args, returns remaining args
 # Usage: eval $(parse_distro_flag "$@")
