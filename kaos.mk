@@ -4,8 +4,17 @@
 # that inherits this file.
 
 # Kaos Properties
+# Year.month.release: raise it for every ROM you give to others
+KAOS_VERSION := 2026.12.1
+# The exact source, so two builds with the same version can be told apart
+KAOS_BUILD := $(shell git -C kaos rev-parse --short=12 HEAD 2>/dev/null || echo unknown)$(shell git -C kaos diff --quiet HEAD 2>/dev/null || echo -changed)
+
+# In /system: Android ignores ro.kaos.* from /vendor
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.kaos.version=$(KAOS_VERSION) \
+    ro.kaos.build=$(KAOS_BUILD)
+
 PRODUCT_PROPERTY_OVERRIDES += \
-    ro.kaos.version=2026 \
     ro.kaos.kernel=enabled \
     ro.kaos.preinstalled=1 \
     ro.secure=1 \
@@ -16,6 +25,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/scripts/kaos-service:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-service \
     $(LOCAL_PATH)/scripts/kaos-ios:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-ios \
+    $(LOCAL_PATH)/scripts/kaos-ios-install:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-ios-install \
     $(LOCAL_PATH)/scripts/kaos-starter:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-starter \
     $(LOCAL_PATH)/scripts/kaos-initializer:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-initializer \
     $(LOCAL_PATH)/scripts/kaos-chroot-install:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-chroot-install \

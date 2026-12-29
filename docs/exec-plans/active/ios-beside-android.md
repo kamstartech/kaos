@@ -105,6 +105,9 @@ Each gate can end the project. Stop and report if one fails.
   - Never use toybox `pkill -f` for this: it also killed an unrelated shell. `kaos-ios` finds processes by the file they run from.
   - The root bridge ignores `SIGCHLD`, and what it starts inherits that. `launchd` then aborts with "failed to reap boot-task (fsck)", so `kaos-ios-bridge --run` resets signals first.
   - iOS is not in `distros.conf`, because the ROM selector reads that file and would offer to boot it.
+  - Installing from the app, written 2026-12-29, not yet run with the real files: `scripts/kaos-ios-install` does the steps of gate 2 on the phone and removes the download afterwards. `kaos-service --distro ios` got `install`, `remove` and `tidy`. The app shows Apple's terms first.
+  - Tested on the phone with made-up files from a PC: too little space, stopping and continuing, a damaged piece, a failed unpack, two installs at once, and deleting. `fwprep` was a stand-in.
+  - The addresses, byte positions and checksums are fixed in that script. A newer iOS or iDroid needs new ones, tested together.
 - [ ] **6. Extras.** Sound, brightness, notifications, app installs.
 
 ## Instruction count

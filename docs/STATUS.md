@@ -22,7 +22,7 @@ Kali draws through libhybris (`gfx=hwcomposer` in `distros.conf`); Mesa stays th
 
 - GTK4 apps draw on the CPU, because Android's EGL lacks `eglQueryDisplayAttribEXT`.
 - Screen sharing doesn't work. `xdg-desktop-portal-wlr` crashes, so `kaos-service` masks it.
-- `tpm-udev` fails to start. `systemd-hostnamed`, `systemd-localed` and `accounts-daemon` start since the 2026-12-29 kernel. `power-profiles-daemon` was not rechecked.
+- `tpm-udev` fails to start, harmlessly: the phone has no TPM chip. `build-rootfs.sh` switches it off in new images (source only, 2026-12-29). `systemd-hostnamed`, `systemd-localed` and `accounts-daemon` start since the 2026-12-29 kernel. `power-profiles-daemon` was not rechecked.
 - phoc crashes in `wl_display_destroy` when the session ends.
 
 ### Ubuntu overlay gaps
@@ -98,6 +98,8 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | Kernel: `clone(CLONE_PIDFD)` accepts any value in the pidfd slot, as mainline does | Flashed 2026-12-29 and tested. Ubuntu Touch still loads the workaround in `kaos-fixes.so`, which can now be tried without | 2026-12-29 |
 | `PhoshApp`, `kaos-display-bridge`: the AI key closes the picture after the phone was locked and woken | Installed and tested 2026-12-29: normal press, after a lock, and after three quick locks | 2026-12-29 |
 | iOS card: `kaos-ios`, `kaos-ios-bridge`, `kaos-service`, `distros-lib.sh`, `kaos-display-bridge` (scales any picture to the screen), `PhoshApp` | Installed 2026-12-29. Start, Stop, Connect and the details page work, with the real battery level and Android's time zone. If iOS ends by itself the picture closes and the AI key goes back to Android | 2026-12-29 |
+| Installing and deleting iOS from the app: `kaos-ios-install`, `kaos-ios`, `kaos.mk`, `PhoshApp` | Written 2026-12-29, not built or installed. Tested on the phone with made-up files only; a real install needs 36 GB free. Apple's terms allow iOS only on Apple devices, and the app says so before it downloads. The Add screen also checks memory (iOS: 8 GB), storage and whether the ROM has the script a system needs (`Fit.java`; `min_memory_gb`, `needs_script` in `distros.json`) |
+| Kaos version: `ro.kaos.version` (2026.12.1) and `ro.kaos.build`, set in `kaos.mk`; `ro.kaos.device` moved to `/system` too. Shown in the app's Settings; a system can ask for one with `min_kaos` | Written 2026-12-29. Needs a full ROM build; until then the app says "Older than 2026.12.1". Raise `KAOS_VERSION` for every ROM given to others |
 | Ubuntu Touch beside Android: `kaos-service`, `distros-lib.sh`, distro profile | Pushed to the phone's `/system`, not in a ROM build. The layer is installed by `scripts/ubuntu-touch/deploy.sh`, which no ROM build runs | 2026-12-29 |
 | `kaos-hwc2.c`: keeps frame buffers mapped instead of mapping each frame | In the phone's SailfishOS and Ubuntu Touch layers | 2026-12-29 |
 | `kaos-service`: process ID limit locked at 65535 for every distro | Pushed to the phone's `/system`, not in a ROM build. Checked with Kali and SailfishOS | 2026-12-28 |

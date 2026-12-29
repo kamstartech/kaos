@@ -37,7 +37,7 @@ GPU_MIN_SAVED="/data/local/tmp/kaos-ios.gpu-min"
 log() { dlog "$1"; }
 
 installed() {
-    [ -x "$IOS_DIR/ikernel" ] && [ -f "$IOS_DIR/root/sbin/launchd" ] && [ -f "$LIBS/libgpuhost.so" ]
+    [ ! -e "$IOS_DIR/.installing" ] && [ -x "$IOS_DIR/ikernel" ] && [ -f "$IOS_DIR/root/sbin/launchd" ] && [ -f "$LIBS/libgpuhost.so" ]
 }
 
 version() {
@@ -256,7 +256,28 @@ guard() {
     free_lock
 }
 
+install_running() { grep -qa kaos-ios-install "/proc/$(cat /data/local/tmp/kaos-ios-install.pid 2>/dev/null)/cmdline" 2>/dev/null; }
+
+# Deletes iOS with its engine and everything saved in it
+remove() {
+    ios_alive && { echo "ERROR: Stop iOS first, then try again."; return 1; }
+    install_running && { echo "ERROR: iOS is still being installed."; return 1; }
+    cleanup
+    # rm -rf would follow a mounted folder into Android's own files
+    grep -qF " $IOS_DIR/" /proc/mounts && { echo "ERROR: Files of iOS are still in use. Restart the phone, then try again."; return 1; }
+    rm -rf "$IOS_DIR" && echo "REMOVED" || echo "ERROR: Some files couldn't be deleted. Restart the phone, then try again."
+}
+
+# An install that stopped: free the space it holds once nobody has continued it for a day
+tidy() {
+    [ -e "$IOS_DIR/.installing" ] && ! install_running || return 0
+    [ -n "$(find "$IOS_DIR/.installing" -mmin +1440)" ] && remove
+}
+
 case "$1" in
+    install) exec /system/bin/sh "$SCRIPT_DIR/kaos-ios-install" ;;
+    remove) take_lock && { remove; free_lock; } ;;
+    tidy) tidy ;;
     start) take_lock && { start_ios; r=$?; free_lock; exit $r; } ;;
     stop|reap) take_lock && { log "Stopping iOS..."; cleanup; log "iOS stopped."; free_lock; } ;;
     restart) take_lock && { cleanup; start_ios; r=$?; free_lock; exit $r; } ;;
@@ -266,5 +287,5 @@ case "$1" in
         else echo "Inactive"; fi ;;
     version) installed && version || { echo "Not installed"; exit 1; } ;;
     guard) guard "$2" ;;
-    *) echo "Usage: kaos-service --distro ios {start|stop|restart|status|reap|version}"; exit 1 ;;
+    *) echo "Usage: kaos-service --distro ios {start|stop|restart|status|reap|version|install|remove|tidy}"; exit 1 ;;
 esac

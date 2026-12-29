@@ -1,0 +1,191 @@
+#!/system/bin/sh
+# Installs iOS for kaos-ios: gets the firmware from Apple and the engine from iDroid's release, then unpacks both.
+# Location: /system/bin/kaos-ios-install, called by "kaos-service --distro ios install"
+# Prints one line per step for the Kaos app: "download <MB> <MB in all>", "check", "engine", "unpack <percent>",
+# then "INSTALLED" or "ERROR: <what to tell the user>". Stopped half-way, the next run continues the download.
+
+umask 022
+IOS_DIR="${KAOS_IOS_DIR:-/data/local/tmp/idroid}"
+FW="$IOS_DIR/firmware"
+MARK="$IOS_DIR/.installing"             # while it exists, kaos-ios doesn't count iOS as installed
+LOCK="/data/local/tmp/kaos-ios-install.pid"
+BRIDGE="$(dirname "$0")/kaos-ios-bridge"
+WAKE_LOCK="kaos-ios-install"
+NEED_KB=35200000                        # 36 GB: the download and the unpacked system side by side
+PIECE=67108864
+PIECE_MB=64
+
+# Apple's own copy; never put these files on another server
+IPSW="https://updates.cdn-apple.com/2026FallFCS/c88fcdd7-5c0b-4f57-81f3-42fc081327fc/iPhone14,7_27.2.1_24B156_Restore.ipsw"
+# name, first byte in the archive, bytes there, SHA-256 of the file; the byte counts must be whole pieces
+BIG="141-09773-235.dmg.aea 198763507 2415919104 8b0e2a878d53ea2ad71bb3dfca2e3047203dd04535273be0a61ec0c65e08bf7e
+141-10327-223.dmg.aea 2614682682 8388608000 b61084e9f4916e810055b593ebbde226cf6508720065ed97eb7c42422f279ff5"
+# These two are compressed in the archive: also their CRC-32 and size as a gzip ending
+SMALL="141-08824-252.dmg 47 8965061 9c3cb1579bd2a740191d9c0d3345319ce4f6f960be0e872614fa4cfaee4de011 \\253\\360\\244\\250\\000\\000\\000\\001
+DeviceTree.d27ap.im4p 11371724089 51588 e75162341260700c70a698f60e00bb19a9b98194d8431d6f19cd0071918e79c6 \\032\\173\\130\\060\\160\\311\\000\\000"
+DEVICE="iPhone14,7"
+ENGINE="https://github.com/tiann/iDroid/releases/download/v0.13.0/iDroid-v0.13.0.apk"
+ENGINE_SHA256="15ce45c1636adc0d69777b6eaf7499c42d876cc20ae7d689790e86d81407ef68"
+
+job=""
+finish() {
+    trap - EXIT
+    # Each job leads its own process group, so this also stops what it started
+    [ -n "$job" ] && kill -TERM "-$job" 2>/dev/null
+    [ "$(cat "$LOCK" 2>/dev/null)" = $$ ] && rm -f "$LOCK"
+    echo "$WAKE_LOCK" > /sys/power/wake_unlock 2>/dev/null
+}
+
+# If nobody reads this any more, the app is gone: stop too
+say() { echo "$*" || exit 1; }
+fail() { say "ERROR: $*"; exit 1; }
+
+fetch() { curl -s -f -L --connect-timeout 20 --speed-limit 10000 --speed-time 30 "$@"; }
+
+size_of() { stat -c %s "$1" 2>/dev/null || echo 0; }
+
+has_hash() { [ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" = "$2" ]; }
+
+# One line per piece: name, number, MB to skip in the file, byte range in the archive
+list_pieces() {
+    # The shell only counts to 2 GB, awk doesn't
+    echo "$BIG" | awk -v p=$PIECE -v mb=$PIECE_MB '{ for (i = 0; i * p < $3; i++) printf "%s %d %d %.0f-%.0f\n", $1, i, i * mb, $2 + i * p, $2 + (i + 1) * p - 1 }'
+}
+
+get_piece() {
+    f="$FW/tmp/$1.$2"; tries=0
+    until fetch -r "$4" -o "$f" "$IPSW" && [ "$(size_of "$f")" = $PIECE ] && dd if="$f" of="$FW/$1.part" bs=1M seek="$3" conv=notrunc 2>/dev/null; do
+        tries=$((tries + 1)); [ $tries -ge 12 ] && return 1
+        sleep 5
+    done
+    rm -f "$f"; : > "$FW/done/$1.$2"
+}
+
+# Run as "kaos-ios-install pieces" in its own process group
+get_pieces() {
+    for w in 0 1 2 3 4 5; do
+        n=0
+        while read -r name number skip range; do
+            if [ $((n % 6)) = $w ] && [ ! -e "$FW/done/$name.$number" ] && [ ! -e "$FW/$name" ]; then
+                get_piece "$name" "$number" "$skip" "$range" || break
+            fi
+            n=$((n + 1))
+        done < "$FW/list" &
+    done
+    wait
+}
+
+downloaded_mb() {
+    set -- "$FW"/done/*; [ -e "$1" ] || shift $#
+    mb=$(($# * PIECE_MB))
+    for f in "$FW"/tmp/*; do [ -f "$f" ] && mb=$((mb + $(size_of "$f") / 1048576)); done
+    echo "$mb"
+}
+
+# A piece that is being moved into its file is missing from the count for a moment, so never go back
+show_download() {
+    mb=$((ready + $(downloaded_mb)))
+    [ $mb -gt $shown ] && shown=$mb
+    [ $shown -gt $all ] && shown=$all
+    say "download $shown $all"
+}
+
+download() {
+    mkdir -p "$FW/done" "$FW/tmp" || fail "The phone's storage can't be written to."
+    list_pieces > "$FW/list"
+    # A file that was already checked has no pieces left
+    all=$(($(wc -l < "$FW/list") * PIECE_MB)); ready=0
+    for name in $(echo "$BIG" | cut -d' ' -f1); do
+        [ -e "$FW/$name" ] && { rm -f "$FW/done/$name".*; ready=$((ready + $(grep -c "^$name " "$FW/list") * PIECE_MB)); }
+    done
+    shown=0; show_download
+    setsid sh "$0" pieces < /dev/null > /dev/null 2>&1 & job=$!
+    while kill -0 $job 2>/dev/null; do sleep 1; show_download; done
+    job=""
+    while read -r name number skip range; do
+        [ -e "$FW/done/$name.$number" ] || [ -e "$FW/$name" ] || fail "The download stopped. Check the internet connection, then try again: it continues where it stopped."
+    done < "$FW/list"
+
+    say "check"
+    echo "$BIG" > "$FW/big"
+    while read -r name start bytes hash; do
+        [ -e "$FW/$name" ] && continue
+        has_hash "$FW/$name.part" "$hash" || { rm -f "$FW/$name.part" "$FW/done/$name".*; fail "Part of the download is damaged. It has been deleted; please try again."; }
+        mv "$FW/$name.part" "$FW/$name"; rm -f "$FW/done/$name".*
+        say "check"
+    done < "$FW/big"
+
+    printf "%s\n" "$SMALL" > "$FW/small"   # echo would turn the backslashes into bytes
+    while read -r name start bytes hash ending; do
+        has_hash "$FW/$name" "$hash" && continue
+        fetch -r "$(awk -v s="$start" -v n="$bytes" 'BEGIN { printf "%.0f-%.0f", s, s + n - 1 }')" -o "$FW/tmp/$name" "$IPSW" || fail "The download stopped. Check the internet connection, then try again."
+        { printf '\037\213\010\000\000\000\000\000\000\003'; cat "$FW/tmp/$name"; printf "$ending"; } | gzip -dc > "$FW/$name"
+        rm -f "$FW/tmp/$name"
+        has_hash "$FW/$name" "$hash" || { rm -f "$FW/$name"; fail "Part of the download is damaged. It has been deleted; please try again."; }
+    done < "$FW/small"
+}
+
+engine() {
+    say "engine"
+    apk="$FW/idroid.apk"
+    has_hash "$apk" "$ENGINE_SHA256" || fetch -o "$apk" "$ENGINE" || fail "iDroid's engine couldn't be downloaded. Check the internet connection, then try again."
+    has_hash "$apk" "$ENGINE_SHA256" || { rm -f "$apk"; fail "iDroid's engine is damaged or was changed. It has been deleted; please try again."; }
+    rm -rf "$IOS_DIR/app"
+    mkdir -p "$IOS_DIR/app" "$IOS_DIR/tmp" && unzip -q -o -d "$IOS_DIR/app" "$apk" "lib/arm64-v8a/*" "assets/*" &&
+        cp "$IOS_DIR/app/lib/arm64-v8a/libikernel.so" "$IOS_DIR/ikernel" &&
+        cp "$IOS_DIR/app/lib/arm64-v8a/libfwprep.so" "$IOS_DIR/fwprep" &&
+        chmod 755 "$IOS_DIR/ikernel" "$IOS_DIR/fwprep" || fail "iDroid's engine couldn't be unpacked."
+    rm -rf "$FW/done" "$FW/tmp" "$FW/list" "$FW/big" "$FW/small"
+    chown -R shell:shell "$IOS_DIR" && chmod 700 "$IOS_DIR" "$IOS_DIR/tmp" || fail "The phone's storage can't be written to."
+}
+
+# Percent for the last "step" and "progress <bytes> <files>" lines of fwprep; the system step takes most of the time
+unpacked() {
+    awk '$1 == "step" { step = $2 } $1 == "progress" { bytes = $2 }
+        END { if (step == "" || step == "system") { p = int(bytes / 15e9 * 75); if (p > 75) p = 75 }
+              else p = step == "cryptex" ? 76 : step == "done" ? 100 : 96
+              print p }' "$IOS_DIR/unpack.out" 2>/dev/null || echo 0
+}
+
+unpack() {
+    say "unpack 0"
+    rm -f "$IOS_DIR/unpack.out" "$IOS_DIR/unpack.err" "$IOS_DIR/unpack.exit"
+    setsid sh "$0" unpack < /dev/null > "$IOS_DIR/unpack.out" 2> "$IOS_DIR/unpack.err" & job=$!
+    while kill -0 $job 2>/dev/null; do sleep 2; say "unpack $(unpacked)"; done
+    job=""
+    [ "$(cat "$IOS_DIR/unpack.exit" 2>/dev/null)" = 0 ] && [ -f "$IOS_DIR/root/sbin/launchd" ] ||
+        fail "iOS couldn't be unpacked: $(tail -n 1 "$IOS_DIR/unpack.err" 2>/dev/null | cut -c1-200)"
+}
+
+case "$1" in
+    pieces) get_pieces; exit ;;
+    unpack)
+        cd "$IOS_DIR" || exit 1
+        # fwprep also asks Apple for the keys, so it needs the internet
+        HOME="$IOS_DIR" TMPDIR="$IOS_DIR/tmp" "$BRIDGE" --run ./fwprep install -keep -firmware "$FW" -root "$IOS_DIR/root" -ikernel "$IOS_DIR/ikernel" -device "$DEVICE"
+        echo $? > unpack.exit
+        exit ;;
+esac
+
+old=$(cat "$LOCK" 2>/dev/null)
+[ -n "$old" ] && grep -qa kaos-ios-install "/proc/$old/cmdline" 2>/dev/null && { echo "ERROR: iOS is already being installed."; exit 1; }
+[ -x "$BRIDGE" ] || { echo "ERROR: This version of the phone's software can't install iOS yet."; exit 1; }
+[ -e "$IOS_DIR/root" ] && [ ! -e "$MARK" ] && { echo "ERROR: iOS is already on this phone."; exit 1; }
+echo $$ > "$LOCK"
+trap finish EXIT
+trap 'exit 1' HUP INT TERM PIPE
+echo "$WAKE_LOCK" > /sys/power/wake_lock
+
+mkdir -p "$IOS_DIR"; : > "$MARK" || fail "The phone's storage can't be written to."
+# Left by an install that was stopped while unpacking
+rm -rf "$IOS_DIR/root" "$IOS_DIR/disks"
+have=$(du -sk "$FW" 2>/dev/null | cut -f1)
+free=$(df -k /data | awk 'END { print $4 }')
+[ $((free + ${have:-0})) -ge $NEED_KB ] || fail "There isn't enough free space: iOS needs 36 GB while it installs."
+
+download
+engine
+unpack
+rm -rf "$FW" "$IOS_DIR"/unpack.*
+rm -f "$MARK"
+say "INSTALLED"
