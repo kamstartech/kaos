@@ -223,28 +223,20 @@ case "$1" in
             exit 1
         fi
         
-        if [ -z "$_DISTRO_ARG" ]; then
-            # Multi-distro auto-boot: start all with auto_boot=true, or fall back to active distro
-            BOOTED=0
+        # Only one distro can run at a time, so start the first one with auto_boot=true
+        TARGET="$_DISTRO_ARG"
+        if [ -z "$TARGET" ]; then
             for d in $(distro_list); do
-                if [ "$(distro_get "$d" "auto_boot")" = "true" ]; then
-                    echo "Auto-booting: $d"
-                    send_command "/system/bin/kaos-chroot-install --distro $d"
-                    send_command "/system/bin/kaos-service --distro $d start"
-                    BOOTED=1
-                fi
+                [ "$(distro_get "$d" "auto_boot")" = "true" ] && TARGET="$d" && break
             done
-            if [ "$BOOTED" = "0" ]; then
-                ACTIVE=$(distro_active)
-                echo "Auto-booting active distro: $ACTIVE"
-                send_command "/system/bin/kaos-chroot-install --distro $ACTIVE"
-                send_command "/system/bin/kaos-service --distro $ACTIVE start"
-            fi
-        else
-            # Single distro override
-            send_command "/system/bin/kaos-chroot-install --distro $_DISTRO_ARG"
-            send_command "/system/bin/kaos-service --distro $_DISTRO_ARG start"
         fi
+        if [ -z "$TARGET" ]; then
+            echo "No distro has auto_boot=true"
+            exit 0
+        fi
+        echo "Auto-booting: $TARGET"
+        # Detached, because start keeps the connection open for as long as the distro runs
+        send_command "setsid /system/bin/kaos-service --distro $TARGET start >/dev/null 2>&1 </dev/null &"
         ;;
     bootstrap)
         do_bootstrap "$2"

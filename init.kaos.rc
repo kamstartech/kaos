@@ -20,7 +20,8 @@ on post-fs-data
     # Seed distros.conf only on first boot. The live device had an older vendor
     # rc that copied this file unconditionally and overwrote user-edited
     # registry entries on every boot.
-    exec - root root -- /system/bin/sh -c '[ -f /data/.stowaway/distros.conf ] || { cp /system/etc/distros.conf /data/.stowaway/distros.conf && chown root:root /data/.stowaway/distros.conf && chmod 0644 /data/.stowaway/distros.conf; }'
+    # init needs the seclabel to run a shell, and only understands double quotes.
+    exec u:r:init:s0 root root -- /system/bin/sh -c "[ -f /data/.stowaway/distros.conf ] || { cp /system/etc/distros.conf /data/.stowaway/distros.conf && chown root:root /data/.stowaway/distros.conf && chmod 0644 /data/.stowaway/distros.conf; }"
 
     # HybridOS cold-boot ROM selector is handled by the trampoline init
     # wrapper which intercepts second_stage and shows a DRM-based menu.
@@ -41,11 +42,12 @@ service kaos-rootd /system/bin/kaos-rootd
     seclabel u:r:init:s0
 
 # Step 2: Initializer (The "Client")
-# This tells the root service to start the chroot, mounts, and namespace
+# Asks the root service to start the distro with auto_boot=true
 service kaos-initializer /system/bin/sh -c "sleep 5; /system/bin/kaos-starter auto-boot"
     class late_start
     user shell
     group shell
+    seclabel u:r:init:s0
     oneshot
     disabled
 
