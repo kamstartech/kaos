@@ -116,6 +116,6 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | SELinux | Permissive, forced in `system/core/init/selinux.cpp` ([notes](references/SELINUX_NOTES.md)) |
 | LibHybris | All 6 layers are built and packaged by `kaos/kaos.mk`. Camera opens but gives no frames (TRD-038) |
 | systemd on 4.9 | Works as namespace PID 1 since the kernel fixes of [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
-| ROM selector | With no key pressed for 30 s it starts the first distro in the list (Debian on 2026-12-29), not Android, so an unattended restart doesn't come back to Android |
+| ROM selector | Works on the phone (2026-12-29): Android is first and starts after 10 s, a volume key stops the countdown, Restart phone restarts. After `reboot deep`, choosing Android still restarts and shows the menu once more |
 | Bluetooth | Android's Bluetooth app keeps crashing, from seconds after the 2026-12-28 08:50 boot and before SailfishOS ran. Cause unknown |
 | `kaos-chroot-install` | Not trusted for restores; use the [manual method](handoffs/SESSION_HANDOFF_2026-11-06.md) |
