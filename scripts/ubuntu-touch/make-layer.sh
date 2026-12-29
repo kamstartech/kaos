@@ -1,34 +1,32 @@
 #!/system/bin/sh
 # Runs on the phone as root: builds the layer that lets Ubuntu Touch run beside Android.
-# Usage: make-layer.sh <folder with these sources>; the installed Ubuntu Touch is only read.
+# Usage: make-layer.sh <folder with these sources, or with a package from package-beside.sh>; the installed Ubuntu Touch is only read.
 set -e
 umask 022
-SRC=$1; KALI=/data/.stowaway/kali; UT=/data/.stowaway/ubuntu-touch; TOP=/data/.stowaway/.beside/ubuntu-touch
+SRC=$1; KALI=/data/.stowaway/kali; UT=/data/.stowaway/ubuntu-touch; TOP=${KAOS_BESIDE:-/data/.stowaway/.beside}/ubuntu-touch
 L=$TOP/layer.new; A=usr/lib/aarch64-linux-gnu
-[ -f "$SRC/kaos-hwc2.c" ] && [ -d "$UT/$A/mir1" ] && [ -d "$KALI/usr/lib/hybris" ] || { echo "sources, Ubuntu Touch or Kali missing"; exit 1; }
+{ [ -d "$SRC/prebuilt" ] || { [ -f "$SRC/kaos-hwc2.c" ] && [ -d "$KALI/usr/lib/hybris" ]; }; } && [ -d "$UT/$A/mir1" ] || { echo "sources, Ubuntu Touch or Kali missing"; exit 1; }
 rm -rf "$L"; mkdir -p "$L/$A" "$TOP/upper" "$TOP/work"
 # SSH refuses keys when the root folder can be changed by everyone
 chmod 755 "$TOP/upper"
 cp -r "$SRC"/layer/* "$L/"
 
-# Compile in Kali, which has the only toolchain on the phone
-T=$KALI/tmp/kaos-ut; rm -rf "$T"; mkdir -p "$T"; cp "$SRC"/*.c "$T/"
-chroot $KALI /bin/sh -ec 'export PATH=/usr/bin:/bin; cd /tmp/kaos-ut
-  gcc -O2 -Wall -fPIC -shared -Wl,-soname,libhwc2.so.1 -o libhwc2.so.1.0.0 kaos-hwc2.c -ldl -lpthread
-  gcc -O2 -Wall -o kaos-dropcaps kaos-dropcaps.c
-  gcc -O2 -Wall -fPIC -shared -o kaos-nominisf.so kaos-nominisf.c -ldl
-  gcc -O2 -Wall -fPIC -shared -fno-builtin -o kaos-fixes.so kaos-fixes.c -ldl
-  gcc -O2 -Wall -DDNS_ONLY -o kaos-net kaos-net.c -lpthread
-  gcc -O2 -Wall -DICON=\"notification\" -o kaos-notify kaos-notify.c $(pkg-config --cflags dbus-1) -ldbus-1
-  strip kaos-net kaos-notify libhwc2.so.1.0.0 kaos-dropcaps kaos-nominisf.so kaos-fixes.so'
+if [ -d "$SRC/prebuilt" ]; then
+    T=$SRC/prebuilt/bin; HYBRIS=$SRC/prebuilt/hybris; PADDING=$SRC/prebuilt/kaos-tls-padding.so
+else
+    # Compile in Kali, which has the only toolchain on the phone
+    T=$KALI/tmp/kaos-ut; rm -rf "$T"; mkdir -p "$T"; cp "$SRC"/*.c "$SRC/compile.sh" "$T/"
+    chroot $KALI /bin/sh -ec 'export PATH=/usr/bin:/bin; cd /tmp/kaos-ut; sh ./compile.sh'
+    HYBRIS=$KALI/usr/lib/hybris; PADDING=$KALI/usr/local/lib/kaos-tls-padding.so
+fi
 
 # Our libhybris replaces theirs under the same file names, visible beside Android only
-mkdir -p "$L/usr/lib/hybris"; cp -r $KALI/usr/lib/hybris/libhybris "$L/usr/lib/hybris/"
-for f in $KALI/usr/lib/hybris/*.so.*; do cp -P "$f" "$L/usr/lib/hybris/"; done
+mkdir -p "$L/usr/lib/hybris"; cp -r $HYBRIS/libhybris "$L/usr/lib/hybris/"
+for f in $HYBRIS/*.so.*; do cp -P "$f" "$L/usr/lib/hybris/"; done
 rm -f "$L"/usr/lib/hybris/libhwc2.so*; cp "$T/libhwc2.so.1.0.0" "$L/usr/lib/hybris/"; ln -s libhwc2.so.1.0.0 "$L/usr/lib/hybris/libhwc2.so.1"
 for f in "$L"/usr/lib/hybris/*.so.?; do ln -s "/usr/lib/hybris/${f##*/}" "$L/$A/${f##*/}"; done
-cp $KALI/usr/local/lib/kaos-tls-padding.so "$L/usr/lib/hybris/"; printf '/usr/lib/hybris/%s\n' kaos-tls-padding.so kaos-fixes.so > "$L/etc/ld.so.preload"
-cp "$T/kaos-nominisf.so" "$T/kaos-fixes.so" "$L/usr/lib/hybris/"; cp "$T/kaos-dropcaps" "$T/kaos-net" "$T/kaos-notify" "$L/usr/libexec/kaos/"; rm -rf "$T"
+cp "$PADDING" "$L/usr/lib/hybris/"; printf '/usr/lib/hybris/%s\n' kaos-tls-padding.so kaos-fixes.so > "$L/etc/ld.so.preload"
+cp "$T/kaos-nominisf.so" "$T/kaos-fixes.so" "$L/usr/lib/hybris/"; cp "$T/kaos-dropcaps" "$T/kaos-net" "$T/kaos-notify" "$L/usr/libexec/kaos/"; [ -d "$SRC/prebuilt" ] || rm -rf "$T"
 
 # The image links these into its Android container; here Android's own folders are mounted on them
 for d in system vendor apex odm product data; do mkdir -p "$L/$d"; done
@@ -54,8 +52,8 @@ mkdir -p "$L/etc/systemd/user/graphical-session.target.wants"; ln -s ../kaos-not
 # Android's firewall takes user numbers from 10000 up for apps and blocks them, so phablet gets a lower one
 mkdir -p "$L/var/lib/extrausers"
 for f in passwd group; do sed 's/:32011/:5500/g' $UT/var/lib/extrausers/$f > "$L/var/lib/extrausers/$f"; chmod 644 "$L/var/lib/extrausers/$f"; done
-# The same SSH keys as the other systems
-cp $KALI/home/defaultuser/.ssh/authorized_keys "$L/etc/ssh/kaos_authorized_keys"
+# The same SSH keys as Kali, if it has any
+if [ -f $KALI/home/defaultuser/.ssh/authorized_keys ]; then cp $KALI/home/defaultuser/.ssh/authorized_keys "$L/etc/ssh/kaos_authorized_keys"; fi
 
 # Block list: these stay off even when another service asks for them
 for s in NetworkManager ModemManager aethercast apparmor bluebinder bluetooth bluetooth-touch click-apparmor hfd-service ldconfig lxc lxc-android-config lxc-net \
@@ -76,6 +74,9 @@ for s in audiosystem-passthrough-af audiosystem-passthrough-qti bluez-mpris-prox
 
 # A link here would make kaos-service mount Android's storage onto itself
 mkdir -p "$L/sdcard"
-chmod 755 "$L"/usr/libexec/kaos/* "$L/usr/bin/aa-exec" "$L/$W"; find "$L" -type d -exec chmod 755 {} +; find "$L/etc" -type f -exec chmod 644 {} +
+chmod 755 "$L"/usr/libexec/kaos/* "$L/usr/bin/aa-exec" "$L/$W"
+# Not find -exec: it always fails when started through the root bridge, which ignores finished child programs
+find "$L" -type d | while IFS= read -r x; do chmod 755 "$x"; done
+find "$L/etc" -type f | while IFS= read -r x; do chmod 644 "$x"; done
 rm -rf "$TOP/layer.old"; [ -d "$TOP/layer" ] && mv "$TOP/layer" "$TOP/layer.old"; mv "$L" "$TOP/layer"; rm -rf "$TOP/layer.old"
 echo "layer ready: $(find $TOP/layer | wc -l) entries"

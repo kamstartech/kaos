@@ -1,34 +1,34 @@
 #!/system/bin/sh
 # Runs on the phone as root: builds the layer that lets SailfishOS run beside Android.
-# Usage: make-layer.sh <folder with these sources>; the installed SailfishOS is only read.
+# Usage: make-layer.sh <folder with these sources, or with a package from package-beside.sh>; the installed SailfishOS is only read.
 set -e
-SRC=$1; KALI=/data/.stowaway/kali; SF=/data/.stowaway/sailfish; TOP=/data/.stowaway/.beside/sailfish
+umask 022
+SRC=$1; KALI=/data/.stowaway/kali; SF=/data/.stowaway/sailfish; TOP=${KAOS_BESIDE:-/data/.stowaway/.beside}/sailfish
 L=$TOP/layer.new
-[ -f "$SRC/kaos-hwc2.c" ] && [ -d "$SF/usr/lib64" ] && [ -d "$KALI/usr/lib/hybris" ] || { echo "sources, SailfishOS or Kali missing"; exit 1; }
+{ [ -d "$SRC/prebuilt" ] || { [ -f "$SRC/kaos-hwc2.c" ] && [ -d "$KALI/usr/lib/hybris" ]; }; } && [ -d "$SF/usr/lib64" ] || { echo "sources, SailfishOS or Kali missing"; exit 1; }
 rm -rf "$L"; mkdir -p "$L/usr/lib64" "$TOP/upper" "$TOP/work"; chmod 755 "$TOP/upper"
 cp -r "$SRC"/layer/* "$L/"
 
-# Compile in Kali, which has the only toolchain on the phone
-T=$KALI/tmp/kaos-sf; rm -rf "$T"; mkdir -p "$T"; cp "$SRC"/*.c "$T/"
-chroot $KALI /bin/sh -ec 'export PATH=/usr/bin:/bin; cd /tmp/kaos-sf
-  gcc -O2 -Wall -fPIC -shared -Wl,-soname,libhwc2.so.1 -o libhwc2.so.1.0.0 kaos-hwc2.c -ldl -lpthread
-  gcc -O2 -Wall -o kaos-mce kaos-mce.c $(pkg-config --cflags dbus-1) -ldbus-1 -lpthread -lm
-  gcc -O2 -Wall -o kaos-notify kaos-notify.c $(pkg-config --cflags dbus-1) -ldbus-1
-  gcc -O2 -Wall -o kaos-net kaos-net.c $(pkg-config --cflags dbus-1) -ldbus-1 -lpthread
-  gcc -O2 -Wall -o kaos-dropcaps kaos-dropcaps.c
-  strip libhwc2.so.1.0.0 kaos-mce kaos-net kaos-notify kaos-dropcaps'
+if [ -d "$SRC/prebuilt" ]; then
+    T=$SRC/prebuilt/bin; HYBRIS=$SRC/prebuilt/hybris; PADDING=$SRC/prebuilt/kaos-tls-padding.so
+else
+    # Compile in Kali, which has the only toolchain on the phone
+    T=$KALI/tmp/kaos-sf; rm -rf "$T"; mkdir -p "$T"; cp "$SRC"/*.c "$SRC/compile.sh" "$T/"
+    chroot $KALI /bin/sh -ec 'export PATH=/usr/bin:/bin; cd /tmp/kaos-sf; sh ./compile.sh'
+    HYBRIS=$KALI/usr/lib/hybris; PADDING=$KALI/usr/local/lib/kaos-tls-padding.so
+fi
 
 # Newer libhybris under the same file names, visible beside Android only
-for f in $KALI/usr/lib/hybris/*.so.*; do cp -P "$f" "$L/usr/lib64/"; done
+for f in $HYBRIS/*.so.*; do cp -P "$f" "$L/usr/lib64/"; done
 rm -f "$L"/usr/lib64/libhwc2.so* "$L"/usr/lib64/libandroid-properties.so*
 cp "$T/libhwc2.so.1.0.0" "$L/usr/lib64/"; ln -s libhwc2.so.1.0.0 "$L/usr/lib64/libhwc2.so.1"
 mkdir -p "$L/usr/lib64/libhybris/linker"
-cp $KALI/usr/lib/hybris/libhybris/*.so "$L/usr/lib64/libhybris/"; cp $KALI/usr/lib/hybris/libhybris/linker/*.so "$L/usr/lib64/libhybris/linker/"
+cp $HYBRIS/libhybris/*.so "$L/usr/lib64/libhybris/"; cp $HYBRIS/libhybris/linker/*.so "$L/usr/lib64/libhybris/linker/"
 # Lipstick is setgid, so libhybris ignores the folder settings and uses its built-in path
 mkdir -p "$L/usr/lib/hybris"; ln -s /usr/lib64/libhybris "$L/usr/lib/hybris/libhybris"
-cp $KALI/usr/local/lib/kaos-tls-padding.so "$L/usr/lib64/"
+cp "$PADDING" "$L/usr/lib64/"
 { cat $SF/etc/ld.so.preload 2>/dev/null; echo /usr/lib64/kaos-tls-padding.so; } > "$L/etc/ld.so.preload"
-cp "$T/kaos-mce" "$T/kaos-net" "$T/kaos-notify" "$T/kaos-dropcaps" "$L/usr/libexec/kaos/"; rm -rf "$T"
+cp "$T/kaos-mce" "$T/kaos-net" "$T/kaos-notify" "$T/kaos-dropcaps" "$L/usr/libexec/kaos/"; [ -d "$SRC/prebuilt" ] || rm -rf "$T"
 
 # Allow-list: each start-up list is replaced, so services added by updates stay off too
 U=usr/lib/systemd/system
@@ -77,6 +77,9 @@ printf '#!/bin/sh\nexit 0\n' > "$L/usr/lib/oneshot.d/setcaps-timed.sh"; chmod 75
 
 # A link here would make kaos-service mount Android's storage onto itself
 mkdir -p "$L/sdcard"
-chmod 755 "$L"/usr/libexec/kaos/*; find "$L" -type d -exec chmod 755 {} +; find "$L/etc" "$L/var" -type f -exec chmod 644 {} +
+chmod 755 "$L"/usr/libexec/kaos/*
+# Not find -exec: it always fails when started through the root bridge, which ignores finished child programs
+find "$L" -type d | while IFS= read -r x; do chmod 755 "$x"; done
+find "$L/etc" "$L/var" -type f | while IFS= read -r x; do chmod 644 "$x"; done
 rm -rf "$TOP/layer.old"; [ -d "$TOP/layer" ] && mv "$TOP/layer" "$TOP/layer.old"; mv "$L" "$TOP/layer"; rm -rf "$TOP/layer.old"
 echo "layer ready: $(find $TOP/layer | wc -l) entries"
