@@ -296,6 +296,8 @@ start_namespace() {
     fi
     # No live namespace; drop any stale PID file for this distro.
     rm -f "$PID_FILE"
+    # A restart within the watchdog's 5 seconds leaves old helpers, and touch would go to the wrong one
+    stop_helpers
 
     # Verify the real rootfs exists and looks usable before mounting anything.
     if ! rootfs_ready; then
@@ -2058,6 +2060,32 @@ NSEOF
     ) < /dev/null > /dev/null 2>&1 &
 }
 
+# Kills the program named in a PID file; numbers are reused after a restart, so its name must match
+kill_helper() {
+    _pid=$(cat "$1" 2>/dev/null)
+    rm -f "$1"
+    [ -n "$_pid" ] && grep -q "$2" "/proc/$_pid/cmdline" 2>/dev/null || return 1
+    kill "${3:--9}" "$_pid" 2>/dev/null
+}
+
+stop_helpers() {
+    kill_helper "$INPUT_PID_FILE" kaos-touch-input
+    if [ -f "$BRIGHTNESS_PID_FILE" ]; then
+        kill_helper "$BRIGHTNESS_PID_FILE" kaos-service
+        rm -f "$BRIGHTNESS_PIPE" "$NOTIFY_PIPE"
+    fi
+    if [ -f "$AUDIO_BRIDGE_PID_FILE" ]; then
+        kill_helper "$AUDIO_BRIDGE_PID_FILE" kaos-audio-bridge
+        rm -f /dev/socket/kaos_audio_out /dev/socket/kaos_audio_mic
+    fi
+    # The display bridge removes its sockets on TERM; KILL if it hangs
+    if kill_helper "$DISPLAY_BRIDGE_PID_FILE" kaos-display-bridge -TERM; then
+        sleep 1
+        grep -q kaos-display-bridge "/proc/$_pid/cmdline" 2>/dev/null && kill -KILL "$_pid" 2>/dev/null
+    fi
+    return 0
+}
+
 # === Tear down namespace side-effects ===
 # Kills the Android-side helper daemons and unmounts every mount made on
 # behalf of the namespace. Safe to run when parts are already gone (missing
@@ -2066,30 +2094,7 @@ NSEOF
 # poweroff does NOT clear them (confirmed live 2026-09-19), so this must run
 # whenever the namespace goes away.
 teardown_all() {
-    # Kill Input Daemon
-    if [ -f "$INPUT_PID_FILE" ]; then
-        kill -9 $(cat "$INPUT_PID_FILE") 2>/dev/null
-        rm "$INPUT_PID_FILE"
-    fi
-
-    if [ -f "$BRIGHTNESS_PID_FILE" ]; then
-        kill -9 $(cat "$BRIGHTNESS_PID_FILE") 2>/dev/null
-        rm -f "$BRIGHTNESS_PID_FILE" "$BRIGHTNESS_PIPE" "$NOTIFY_PIPE"
-    fi
-    if [ -f "$AUDIO_BRIDGE_PID_FILE" ]; then
-        kill -9 $(cat "$AUDIO_BRIDGE_PID_FILE") 2>/dev/null
-        rm -f "$AUDIO_BRIDGE_PID_FILE" /dev/socket/kaos_audio_out /dev/socket/kaos_audio_mic
-    fi
-
-    # Kill Display Bridge (sends CMD_QUIT first so it unlinks its sockets
-    # cleanly; SIGKILL as a fallback if it's wedged)
-    if [ -f "$DISPLAY_BRIDGE_PID_FILE" ]; then
-        BRIDGE_PID=$(cat "$DISPLAY_BRIDGE_PID_FILE")
-        kill -TERM "$BRIDGE_PID" 2>/dev/null
-        sleep 1
-        kill -0 "$BRIDGE_PID" 2>/dev/null && kill -KILL "$BRIDGE_PID" 2>/dev/null
-        rm "$DISPLAY_BRIDGE_PID_FILE"
-    fi
+    stop_helpers
 
     rm -f "$PID_FILE"
 
