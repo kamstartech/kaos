@@ -419,7 +419,19 @@ ENVEOF
                     cat > "$SHELL_DROPIN/kaos.conf" << GNOMEEOF
 [Service]
 ExecStart=
-ExecStart=/usr/bin/gnome-shell --headless --virtual-monitor $DISPLAY_SIZE
+ExecStart=/usr/bin/gnome-shell --mode=kaos --headless --virtual-monitor $DISPLAY_SIZE
+GNOMEEOF
+                    # The normal top bar without the screen sharing button, whose X cuts off Kaos's picture
+                    mkdir -p "$CHROOT/usr/local/share/gnome-shell/modes"
+                    cat > "$CHROOT/usr/local/share/gnome-shell/modes/kaos.json" << 'GNOMEEOF'
+{
+    "parentMode": "user",
+    "panel": {
+        "left": ["activities", "appMenu"],
+        "center": ["dateMenu"],
+        "right": ["screenRecording", "dwellClick", "a11y", "keyboard", "quickSettings"]
+    }
+}
 GNOMEEOF
                     chmod 755 "$SHELL_DROPIN"; chmod 644 "$SHELL_DROPIN/kaos.conf"
                     # Default only: a scale picked in Settings goes to ~/.config/monitors.xml and wins

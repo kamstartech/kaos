@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-29. Results are from the dates shown; the Ubuntu, Debian and Kali overlays were re-tested on 2026-12-28.
+Last updated: 2026-12-30. Results are from the dates shown; the Ubuntu, Debian and Kali overlays were re-tested on 2026-12-28.
 This is the only place that tracks current state. Details live in the linked pages.
 
 ## Distros
@@ -38,7 +38,6 @@ GNOME draws through Mesa (zink on KGSL), about 32 frames per second while scroll
 
 - Firefox sometimes crashes with GPU drawing: 1 of 24 starts, against 0 of 24 with `gfx.webrender.software`. One crash showed corrupted memory. Cause unknown.
 - The screen can't be locked, because GNOME's lock needs `gdm3`.
-- GNOME shows an orange "screen sharing" badge. Tapping its X stops the picture until the relay restarts, 2 to 3 seconds later.
 
 ### SailfishOS overlay gaps
 
@@ -114,6 +113,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | Mesa: zink closes the buffer handle when the kernel has no `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` | Installed in the phone's Debian (and in Ubuntu until its removal), where it stopped the leak of one handle per frame. Not in any rootfs image | 2026-12-28 |
 | `PhoshApp`: `droid_dm_setup.sh` synced with `kaos.init` | Source only, needs an app build. Used when setting up Droidian and cold-boot Ubuntu Touch; not tested there | 2026-12-28 |
 | `kaos-service`: files it writes into a system can be read by that system's own user. `kaos-rootd` starts it with umask 077, so after a fresh install GNOME couldn't read its headless setting and crashed every 9 seconds | Pushed to the phone's `/system`, not in a ROM build. Fixed the Debian installed from the app; a fresh Kali install not tested | 2026-12-29 |
+| `kaos-service`: Debian's top bar has no screen sharing button (GNOME mode `kaos`), because its X cut off the picture for 2 to 3 seconds. Sharing the screen from an app inside Debian shows no button either | Pushed to the phone's `/system`, not in a ROM build. Tested with Debian | 2026-12-30 |
 | `kaos-service`: Debian and Kali get Android's time zone at every start (they used UTC). A zone chosen inside them is replaced | Pushed to the phone's `/system`, not in a ROM build. Works at a real start of Debian; not yet tried with Kali | 2026-12-29 |
 | `kaos-service`: stops leftover helpers before each start, and only if the PID still belongs to that helper. A system restarted from the inside and opened again within 5 seconds kept the old touch helper, so touch did nothing | Pushed to the phone's `/system`, not in a ROM build. Tested with a quick restart of Debian; SailfishOS and Ubuntu Touch, which have more helpers, not retested | 2026-12-29 |
 | `kaos-service`: headless GNOME session, its driver settings, 2x scale and keyboard defaults | Pushed to the phone's `/system`, not in a ROM build. Ubuntu and Kali still start and show their screens with it; cold boot not tested | 2026-12-28 |
