@@ -77,6 +77,12 @@ beside_layer_ready() {
     [ "$PROFILE_BESIDE" = "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && [ -x "$BESIDE_TOP/layer/usr/libexec/kaos/beside-setup" ]
 }
 
+# Debian and Kali have no layer; their PipeWire plays into the same pipe
+pipewire_sound() {
+    [ "$PROFILE_BESIDE" != "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && [ -x /system/bin/kaos-audio-bridge ] && \
+        [ -e "$REAL_CHROOT/usr/lib/aarch64-linux-gnu/pipewire-0.3/libpipewire-module-pipe-tunnel.so" ]
+}
+
 # gfx=hwcomposer needs a rootfs that ships libhybris and the TLS shim; otherwise Mesa is used
 hybris_gfx_ready() {
     beside_layer_ready && return 0
@@ -925,6 +931,35 @@ PHOCEOF
             fi
         else
             log "${DISTRO_NAME} brings its own compositor — skipping phosh setup"
+        fi
+
+        PW_DROPIN="$CHROOT/etc/pipewire/pipewire.conf.d"
+        if pipewire_sound; then
+            mkdir -p "$PW_DROPIN"
+            cat > "$PW_DROPIN/90-kaos-sound.conf" << 'PWEOF'
+# Written by kaos-service: sound goes to Android through kaos-audio-bridge
+context.modules = [
+    {   name = libpipewire-module-pipe-tunnel
+        args = {
+            tunnel.mode = sink
+            pipe.filename = "/dev/socket/kaos_audio_out"
+            audio.format = S16LE
+            audio.rate = 48000
+            audio.channels = 2
+            audio.position = [ FL FR ]
+            stream.props = {
+                node.name = "kaos-android"
+                node.description = "Android"
+                # PipeWire's own clock; otherwise GNOME's picture drives the sound and stops it
+                node.group = "pipewire.dummy"
+            }
+        }
+        flags = [ ifexists nofail ]
+    }
+]
+PWEOF
+        else
+            rm -f "$PW_DROPIN/90-kaos-sound.conf"
         fi
 
         # Follow Android's time zone; systems with a layer do this themselves
@@ -2025,7 +2060,7 @@ NSEOF
     # own wf-recorder pipeline for the non-systemd fallback). In
     # LINUX_DIRECT_MODE phoc owns /dev/dri directly and nothing captures/
     # relays frames, so it would sit idle; skip starting it there.
-    # Sound goes through Android's audio service; only distros run from a layer use it so far
+    # Sound goes through Android's audio service; used by distros run from a layer and by those with PipeWire
     if beside_layer_ready; then
         rm -f "$BRIGHTNESS_PIPE"; mkfifo -m 666 "$BRIGHTNESS_PIPE"
         # Only numbers from 0 to 1 are accepted; anything else is ignored
@@ -2037,7 +2072,7 @@ NSEOF
         rm -f "$NOTIFY_PIPE"
         APP_UID=$(stat -c %u /data/data/com.kaos.phosh 2>/dev/null) && mkfifo -m 240 "$NOTIFY_PIPE" && chown "$APP_UID:$BESIDE_GID" "$NOTIFY_PIPE" && chmod 240 "$NOTIFY_PIPE"
     fi
-    if beside_layer_ready && [ -x /system/bin/kaos-audio-bridge ]; then
+    if pipewire_sound || { beside_layer_ready && [ -x /system/bin/kaos-audio-bridge ]; }; then
         runcon u:r:su:s0 /system/bin/kaos-audio-bridge > /dev/null 2>&1 &
         echo $! > "$AUDIO_BRIDGE_PID_FILE"
     fi
