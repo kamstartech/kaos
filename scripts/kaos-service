@@ -276,6 +276,7 @@ do_detect() {
 
 # === Start Namespace ===
 start_namespace() {
+    trim_log
     # Only one namespace may run at a time. Namespace PID files are per-distro
     # (kaos-<distro>.pid), so a per-distro check alone would let a second
     # distro start alongside the first and clobber the global helper-daemon
@@ -337,6 +338,11 @@ start_namespace() {
 
     if [ "$USING_SYSTEMD" = "1" ]; then
         log "Configuring systemd-based init for ${DISTRO_NAME}..."
+
+        # Without a limit a system's own log took almost 1 GB; debug lines are dropped
+        mkdir -p "$CHROOT/etc/systemd/journald.conf.d"
+        printf '[Journal]\nSystemMaxUse=30M\nSystemMaxFileSize=5M\nRuntimeMaxUse=8M\nMaxRetentionSec=2week\nMaxLevelStore=info\n' \
+            > "$CHROOT/etc/systemd/journald.conf.d/zz-kaos-logs.conf"
 
         # SailfishOS uses lipstick as compositor, not phosh. Skip phosh setup entirely.
         IS_SFOS=0
@@ -523,7 +529,7 @@ Environment=WLR_BACKENDS=headless,libinput
 # the initial handle_libinput_readable() drain, so devices that appear after
 # phoc starts (the kaos-touch uinput device) are never added to the seat —
 # seat capabilities stay 0x0 and no wl_touch events ever reach phosh.
-Environment=WLR_LOG=debug
+Environment=WLR_LOG=error
 Environment=PHOC_DEBUG=auto-maximize
 # Renderer: GPU-accelerated GLES2 via the KGSL-enabled Mesa build. The
 # standard Ubuntu Mesa (25.2.8) cannot use the Adreno 630 on this Android
@@ -1071,6 +1077,8 @@ start_service() {
         echo "[kaos-init] no service manager found for $_svc" > "$_log"
     fi
 }
+: > /var/log/kaos-init.log
+: > /var/log/wf.log
 start_service dbus /var/log/dbus.log
 start_service elogind /var/log/elogind.log
 start_service ssh /var/log/ssh.log sshd
@@ -1111,7 +1119,7 @@ finally:
     fi
 fi
 
-seatd -g root -l debug > /var/log/seatd.log 2>&1 &
+seatd -g root -l error > /var/log/seatd.log 2>&1 &
 sleep 1
 
 # 3b. Start touch input daemon (creates uinput touchscreen)
@@ -1407,6 +1415,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LOG=/var/log/ns-entry.log
 log() { echo "[ns-entry] $(date '+%H:%M:%S') $*" >> $LOG; }
 
+: > $LOG
 log "PID=$$ starting namespace entry"
 
 # --- Phase 1: Minimal filesystem mounts ---

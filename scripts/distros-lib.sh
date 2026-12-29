@@ -320,6 +320,15 @@ dlog() {
     echo "$msg"
 }
 
+# Keeps the newest part of the shared log, so it can't grow without end
+trim_log() {
+    local f="${LOG_FILE:-/data/adb/kaos-service.log}"
+    [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -gt 131072 ] || return 0
+    # Written back into the same file: another program may have it open
+    tail -n 600 "$f" > "$f.new" && cat "$f.new" > "$f"
+    rm -f "$f.new"
+}
+
 # === Mount Helpers ===
 # Mount a distro's rootfs to the mount point
 # For directory type: bind mount

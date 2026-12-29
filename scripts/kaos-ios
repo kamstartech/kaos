@@ -149,6 +149,7 @@ ios_alive() { [ -f "$PID_FILE" ] && namespace_alive "$(cat "$PID_FILE")"; }
 add_helper() { echo "$1 $2" >> "$HELPERS"; }
 
 start_ios() {
+    trim_log
     if other=$(running_namespace); then
         if [ "${other%% *}" = ios ]; then log "iOS is already running (PID ${other##* })."
         else log "ERROR: '${other%% *}' namespace already running (PID ${other##* }); only one may run at a time. Stop it first."; fi
