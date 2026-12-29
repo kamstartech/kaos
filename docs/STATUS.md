@@ -76,6 +76,10 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 
 | Change | State | As of |
 |---|---|---|
+| `PhoshApp`: saving `distros.conf` keeps keys the app doesn't use (`gfx` was dropped), never overwrites it when it couldn't be read, installs only with a matching SHA-256, and refuses to replace or delete a running distro | Source only, needs an app build. Type check, unit test and a round trip of the phone's `distros.conf` pass | 2026-12-29 |
+| `kaos.mk`: `debian.sh` profile added, it was missing from every ROM build; `kali.sh` now defaults to `hwcomposer`, with Mesa as fallback | Source only, needs a ROM build | 2026-12-29 |
+| `build-rootfs.sh`: images have no WiFi networks or SSH host keys, each phone makes its own keys; the build stops if private files remain; the previous image is kept under its date. `--with-wifi` adds the networks from the untracked `wifi.local.conf` and names the image `-private` | Source only, needs a rootfs build. The new steps were tried on the current Kali image's files. No image built before this may be published | 2026-12-29 |
+| `build-phoc-chroot.sh`: phoc fixed at the commit the working Kali uses | Source only, needs a rootfs build | 2026-12-29 |
 | `PhoshApp`: Connect recognises Ubuntu Touch | Built and pushed to the phone's `/system`, not in a ROM build. Start, Connect and Stop tested with Ubuntu Touch; Start and Connect with SailfishOS | 2026-12-29 |
 | Kernel: `MAP_FIXED_NOREPLACE`, `MADV_WIPEONFORK` and `pidfd_getfd()`, which [iDroid](https://github.com/tiann/iDroid) uses | Flashed 2026-12-29. The 20 checks for these in `scripts/kaos-process-test.c` pass; the old kernel failed 13 | 2026-12-29 |
 | Kernel: `MADV_FREE` refuses shared memory without swap too; iDroid relies on it. The other failures in its 134 on-phone tests don't affect iOS | Flashed 2026-12-29 (build 75). All 23 checks of `scripts/kaos-process-test.c` pass, and so does iDroid's memory test | 2026-12-29 |

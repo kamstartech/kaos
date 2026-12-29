@@ -84,9 +84,11 @@ rm -rf pixman-0.46.4
 # those OTHER build-deps here and build against our own already-installed
 # wlroots-hwcomposer via PKG_CONFIG_PATH.
 
-git clone --depth 1 --branch group/next/phosh-0.47 \
-    https://github.com/droidian/phoc.git /usr/src/phoc-droidian
+# Head of group/next/phosh-0.47 on 2026-12-28, used by the working Kali; the branch can move
+git init -q /usr/src/phoc-droidian
 cd /usr/src/phoc-droidian
+git fetch -q --depth 1 https://github.com/droidian/phoc.git 7e682c63765665206b7a433e3ac06dc8c354f7c5
+git checkout -q FETCH_HEAD
 # wl_shm has its own value for ARGB8888: sending the DRM code kills phosh when an app opens
 sed -i 's/return DRM_FORMAT_ARGB8888;/return WL_SHM_FORMAT_ARGB8888;/' src/phosh-private.c
 grep -q 'return WL_SHM_FORMAT_ARGB8888;' src/phosh-private.c
