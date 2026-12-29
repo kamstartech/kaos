@@ -29,6 +29,10 @@ MIN_FREE_KB=200000
 # WIDTHxHEIGHT@SCALE; 1170x2532@3 is sharper, but the graphics chip can not keep up
 IOS_DISPLAY="${KAOS_IOS_DISPLAY:-780x1688@2}"
 IOS_REFRESH="${KAOS_IOS_REFRESH:-60}"
+# From its own lowest speed (257 MHz) the graphics chip speeds up too late; 520 gave 14% more pictures a second
+IOS_GPU_MIN="${KAOS_IOS_GPU_MIN:-520000000}"
+GPU_MIN="/sys/class/kgsl/kgsl-3d0/devfreq/min_freq"
+GPU_MIN_SAVED="/data/local/tmp/kaos-ios.gpu-min"
 
 log() { dlog "$1"; }
 
@@ -73,6 +77,15 @@ zram_on() {
     if ! { echo 4096M > /sys/block/zram0/disksize && mkswap /dev/block/zram0 > /dev/null && swapon /dev/block/zram0; }; then
         echo 1 > /sys/block/zram0/reset
         log "Could not turn on compressed memory, iOS will be slower"
+    fi
+}
+
+gpu_speed() {
+    if [ "$1" = on ]; then
+        [ -s "$GPU_MIN_SAVED" ] || cat "$GPU_MIN" > "$GPU_MIN_SAVED"
+        echo "$IOS_GPU_MIN" > "$GPU_MIN" || log "Could not raise the graphics chip's lowest speed, iOS will be less smooth"
+    elif [ -s "$GPU_MIN_SAVED" ]; then
+        cat "$GPU_MIN_SAVED" > "$GPU_MIN"; rm -f "$GPU_MIN_SAVED"
     fi
 }
 
@@ -152,6 +165,7 @@ start_ios() {
     zram_on
     write_network
     write_time_zone
+    gpu_speed on
     echo "$WAKE_LOCK" > /sys/power/wake_lock
 
     cd "$IOS_DIR" || return 1
@@ -220,6 +234,7 @@ cleanup() {
     fi
     rm -f "$PID_FILE" "$PANEL" "$BATTERY"
     port_rule off
+    gpu_speed off
     echo "$WAKE_LOCK" > /sys/power/wake_unlock 2>/dev/null
 }
 
