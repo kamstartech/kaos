@@ -70,7 +70,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 1. **Ubuntu Touch.** Test sound by ear, the microphone and a long sleep. Try it without the `CLONE_PIDFD` workaround.
 2. **SailfishOS.** Test a long sleep and how sound sounds. Camera waits for TRD-038.
 3. **Kali.** Try a cold boot with libhybris graphics.
-4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture and the AI key work. Next: test the side-button wake. Open: swiping isn't smooth yet, one early start stalled, and there is no sound ([plan](exec-plans/active/ios-beside-android.md)).
+4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture, sound, vibration and the AI key work. Next: test the side-button wake. Open: swiping isn't smooth yet, one early start stalled, and the microphone isn't connected ([plan](exec-plans/active/ios-beside-android.md)).
 
 ## Waiting on a build
 
@@ -97,6 +97,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | Kernel: ext4 hole punching (`FALLOC_FL_PUNCH_HOLE`), which Google switched off for CVE-2015-8839, is back behind `/sys/fs/ext4/<disk>/punch_hole`, off by default | Flashed 2026-12-29 (build 75). `scripts/kaos-punch-hole-test.c` passes on a disk image and `e2fsck` finds no damage. Not tested on encrypted files; still off for `/data` (`sda22`) | 2026-12-29 |
 | Kernel: `clone(CLONE_PIDFD)` accepts any value in the pidfd slot, as mainline does | Flashed 2026-12-29 and tested. Ubuntu Touch still loads the workaround in `kaos-fixes.so`, which can now be tried without | 2026-12-29 |
 | `PhoshApp`, `kaos-display-bridge`: the AI key closes the picture after the phone was locked and woken | Installed and tested 2026-12-29: normal press, after a lock, and after three quick locks | 2026-12-29 |
+| iOS sound and vibration: `kaos-ios`, `kaos-ios-bridge` | Pushed to the phone's `/system` 2026-12-29, not in a ROM build. Sound works by ear and taps by touch, in the user's test | 2026-12-29 |
 | iOS card: `kaos-ios`, `kaos-ios-bridge`, `kaos-service`, `distros-lib.sh`, `kaos-display-bridge` (scales any picture to the screen), `PhoshApp` | Installed 2026-12-29. Start, Stop, Connect and the details page work, with the real battery level and Android's time zone. If iOS ends by itself the picture closes and the AI key goes back to Android | 2026-12-29 |
 | Installing and deleting iOS from the app: `kaos-ios-install`, `kaos-ios`, `kaos.mk`, `PhoshApp` | Installed 2026-12-29. A real delete, download (10.8 GB), unpack and first start worked from the app, without a PC. Needs 36 GB free while installing. Speed and time left during the download are in the source only, for the next app build. Apple's terms allow iOS only on Apple devices, and the app says so before it downloads. The Add screen also checks memory (iOS: 8 GB), storage and whether the ROM has the script a system needs (`Fit.java`; `min_memory_gb`, `needs_script` in `distros.json`) |
 | Kaos version: `ro.kaos.version` (2026.12.1) and `ro.kaos.build`, set in `kaos.mk`; `ro.kaos.device` moved to `/system` too. Shown in the app's Settings; a system can ask for one with `min_kaos` | Written 2026-12-29. Needs a full ROM build; until then the app says "Older than 2026.12.1". Raise `KAOS_VERSION` for every ROM given to others |
@@ -122,7 +123,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 | Area | State |
 |---|---|
 | Base | LineageOS 22.2 (Android 15), kernel 4.9.337 |
-| SELinux | Permissive, forced in `system/core/init/selinux.cpp` ([notes](references/SELINUX_NOTES.md)) |
+| SELinux | `getenforce` on the running phone says Enforcing (2026-12-29), although `system/core/init/selinux.cpp` and the boot arguments ask for permissive; not looked into yet ([notes](references/SELINUX_NOTES.md)) |
 | LibHybris | All 6 layers are built and packaged by `kaos/kaos.mk`. Camera opens but gives no frames (TRD-038) |
 | systemd on 4.9 | Works as namespace PID 1 since the kernel fixes of [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
 | ROM selector | Works on the phone (2026-12-29): Android is first and starts after 10 s, a volume key stops the countdown, Restart phone restarts. After `reboot deep`, choosing Android still restarts and shows the menu once more |

@@ -17,6 +17,8 @@ IOS_DIR="${KAOS_IOS_DIR:-/data/local/tmp/idroid}"
 LIBS="$IOS_DIR/app/lib/arm64-v8a"
 PANEL="$IOS_DIR/tmp/panel.sock"
 BATTERY="$IOS_DIR/tmp/battery.sock"
+SOUND="$IOS_DIR/tmp/audio.sock"
+VIBRATION="$IOS_DIR/haptic.sock"                # ikernel looks for this name beside its root folder
 BRIDGE="$SCRIPT_DIR/kaos-ios-bridge"
 PID_FILE="/data/local/tmp/kaos-ios.pid"
 HELPERS="/data/local/tmp/kaos-ios.helpers"      # "<pid> <word its command line must contain>" per line
@@ -130,11 +132,19 @@ write_time_zone() {
 
 as_shell() { "$BRIDGE" --run "$@"; }
 
+# Copied under another name first, so an interrupted copy is not mistaken for a finished one
+add_bundle() {
+    [ -d "$2" ] && return 0
+    rm -rf "$2.new"
+    cp -r "$IOS_DIR/app/assets/$1" "$2.new" && chown -R shell:shell "$2.new" && chmod -R go-w,a+rX "$2.new" && mv "$2.new" "$2"
+}
+
 # Parts of iDroid's app that a fresh iOS folder does not have yet
 prepare() {
     mkdir -p "$IOS_DIR/tmp"; chown shell:shell "$IOS_DIR/tmp"; chmod 700 "$IOS_DIR/tmp"
-    b="$IOS_DIR/root/System/Library/Extensions/reims-graphics.bundle"
-    [ -d "$b" ] || { cp -r "$IOS_DIR/app/assets/gpu/reims-graphics.bundle" "$b" && chown -R shell:shell "$b" && chmod -R go-w "$b"; } || return 1
+    add_bundle gpu/reims-graphics.bundle "$IOS_DIR/root/System/Library/Extensions/reims-graphics.bundle" || return 1
+    # The speaker and the vibration motor, as iOS sees them
+    add_bundle audio/iDroidAudio.driver "$IOS_DIR/root/Library/Audio/Plug-Ins/HAL/iDroidAudio.driver" || log "Could not add iOS's sound driver, it will be silent"
     new=0
     for f in "$IOS_DIR"/app/assets/daemons/*; do
         [ -f "$f" ] || continue
@@ -188,13 +198,19 @@ start_ios() {
              CA_DISABLE_BACKDROP_COMPUTE CA_DISABLE_COMPUTE_COPY_BASE_MIP CA_DISABLE_COMPUTE_DOWNSAMPLE_BLUR CA_VIBRANT_CLAMP_LIMIT; do
         env="$env --system-env $v=1"
     done
+    if [ -x /system/bin/kaos-audio-bridge ]; then
+        setsid /system/bin/kaos-audio-bridge > /dev/null 2>&1 < /dev/null &
+        add_helper $! kaos-audio-bridge
+    fi
+    # Android's own switch for all vibration counts here too
+    [ "$(settings get system vibrate_on 2>/dev/null)" = 0 ] && vibration="" || vibration=$VIBRATION
     # Before iOS, which waits up to 2 seconds for its first battery level
-    setsid "$BRIDGE" "$PANEL" "$DEV_DISPLAY_SIZE" "$BATTERY" > "$IOS_DIR/bridge.log" 2>&1 < /dev/null &
+    setsid "$BRIDGE" "$PANEL" "$DEV_DISPLAY_SIZE" "$BATTERY" "$SOUND" $vibration > "$IOS_DIR/bridge.log" 2>&1 < /dev/null &
     add_helper $! kaos-ios-bridge
     # A socket file, not --panel-port: any app on the phone could watch and control iOS through a port
     ( echo 500 > /proc/self/oom_score_adj
       export HOME="$IOS_DIR" TMPDIR="$IOS_DIR/tmp"
-      exec setsid "$BRIDGE" --run ./ikernel --root root --panel-port 0 --panel-socket "$PANEL" --battery-socket "$BATTERY" --phone-display "$IOS_DISPLAY" --refresh "$IOS_REFRESH" \
+      exec setsid "$BRIDGE" --run ./ikernel --root root --panel-port 0 --panel-socket "$PANEL" --battery-socket "$BATTERY" --audio-socket "$SOUND" --phone-display "$IOS_DISPLAY" --refresh "$IOS_REFRESH" \
           --gpu @idroid-gpu --gpu-not cameracaptured $env /sbin/launchd
     ) > boot.log 2>&1 < /dev/null &
     pid=$!
@@ -229,11 +245,12 @@ cleanup() {
             case "$word" in
                 kaos-display-bridge) rm -f "$DISPLAY_BRIDGE_PID_FILE"; setprop sys.kaos.display_shown 0 ;;
                 kaos-ios-bridge) rm -f /dev/socket/kaos_input.sock ;;
+                kaos-audio-bridge) rm -f /dev/socket/kaos_audio_out /dev/socket/kaos_audio_mic ;;
             esac
         done < "$HELPERS"
         rm -f "$HELPERS"
     fi
-    rm -f "$PID_FILE" "$PANEL" "$BATTERY"
+    rm -f "$PID_FILE" "$PANEL" "$BATTERY" "$SOUND" "$VIBRATION"
     port_rule off
     gpu_speed off
     echo "$WAKE_LOCK" > /sys/power/wake_unlock 2>/dev/null

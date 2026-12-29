@@ -1,12 +1,14 @@
 /* kaos-ios-bridge: joins iDroid's screen link to the Kaos app's display.
  *
- *   kaos-ios-bridge PANEL_SOCKET [WIDTHxHEIGHT [BATTERY_SOCKET]]
- *                                                 pictures one way, touches and the battery level the other
+ *   kaos-ios-bridge PANEL_SOCKET [WIDTHxHEIGHT [BATTERY_SOCKET [SOUND_SOCKET [VIBRATION_SOCKET]]]]
+ *                                                 pictures, sound and vibration one way, touches and the battery level the other
  *   kaos-ios-bridge --run PROGRAM [ARGS...]       runs a program as Android's shell user
  *
  * iDroid side: 16-byte headers from ikernel ('IDFB' width height number, then RGBA; 'IDPW' on)
  * and 20-byte records to it ('IDTC' finger phase x y; 'IDKY' page usage down).
  * Battery: 40-byte 'IDBT' records on ikernel's battery socket, see send_battery().
+ * Sound: a 16-byte 'IDAU' header (rate, channels, bits), then samples; passed on to kaos-audio-bridge.cpp.
+ * Vibration: ikernel connects to our socket and sends the motor's waveform, 48 kHz mono 16-bit.
  * Kaos side: KFR1 frames to kaos_ui.sock and int32[4] touches on kaos_input.sock, both from
  * kaos-display-bridge.cpp. ikernel only accepts its own user, so this runs as shell too.
  */
@@ -15,6 +17,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -42,6 +45,19 @@
 #define BLACK 3
 #define BATTERY_CHECK_MS 5000
 #define BATTERY_REFRESH_MS 60000
+#ifndef SOUND_PIPE
+#define SOUND_PIPE "/dev/socket/kaos_audio_out"
+#endif
+#define SOUND_FRAMES 1024 /* 4096 bytes: the most a pipe takes whole or not at all */
+#ifndef MOTOR_DIR
+#define MOTOR_DIR "/sys/class/leds/vibrator/"
+#endif
+#define BLOCK 240 /* 5 ms of the motor's waveform */
+#define BLOCK_ON 2000 /* out of 32767 */
+#define BLOCK_OFF 1000
+#define BUZZ_BLOCKS 10 /* longer than this isn't a tap */
+#define BUZZ_MS 1000
+#define VIBRATION_GAP_MS 100
 #ifndef POWER_DIR
 #define POWER_DIR "/sys/class/power_supply/"
 #endif
@@ -299,6 +315,134 @@ static void battery_turn(const char *path, int64_t now) {
     send_battery(now);
 }
 
+/* --- Sound from iOS to kaos-audio-bridge --- */
+static void play_sound(int fd, uint32_t bits) {
+    static uint8_t in[SOUND_FRAMES * 8];
+    int16_t out[SOUND_FRAMES * 2];
+    size_t have = 0, frame = bits / 4, limit = SOUND_FRAMES * frame;
+    int pipe_fd = -1;
+    for (;;) {
+        ssize_t n = recv(fd, in + have, limit - have, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        have += n;
+        size_t samples = have / frame * 2;
+        if (!samples) continue;
+        if (bits == 16) memcpy(out, in, samples * 2);
+        else for (size_t i = 0; i < samples; i++) {
+            float f;
+            memcpy(&f, in + i * 4, 4);
+            out[i] = f >= 1 ? 32767 : f <= -1 ? -32767 : f == f ? (int16_t)(f * 32767) : 0;
+        }
+        size_t used = samples / 2 * frame;
+        memmove(in, in + used, have - used);
+        have -= used;
+        if (pipe_fd < 0) pipe_fd = open(SOUND_PIPE, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        struct pollfd p = {pipe_fd, POLLOUT, 0};
+        if (pipe_fd < 0 || poll(&p, 1, 100) == 0) continue; /* nobody plays it: drop it, iOS must not wait */
+        if (write(pipe_fd, out, samples * 2) < 0 && errno != EAGAIN) { close(pipe_fd); pipe_fd = -1; }
+    }
+    if (pipe_fd >= 0) close(pipe_fd);
+}
+
+static void *sound_thread(void *path) {
+    for (;;) {
+        uint32_t h[4];
+        int fd = connect_to(path, 0);
+        if (fd >= 0 && recv(fd, h, sizeof h, MSG_WAITALL) == (ssize_t)sizeof h) {
+            bool known = h[0] == TAG('I', 'D', 'A', 'U') && h[1] == 48000 && h[2] == 2 && (h[3] == 16 || h[3] == 32);
+            LOG("sound is %u Hz, %u channels, %u bits%s", h[1], h[2], h[3], known ? "" : ": can't play that");
+            if (known) play_sound(fd, h[3]);
+            LOG("sound link closed");
+        }
+        if (fd >= 0) close(fd);
+        usleep(RESEND_MS * 1000);
+    }
+    return NULL;
+}
+
+/* --- Vibration from iOS to the phone's motor --- */
+static int motor_time = -1, motor_start = -1;
+
+/* Opened as root: the nodes belong to Android's system user */
+static void open_motor(void) {
+    motor_time = open(MOTOR_DIR "duration", O_WRONLY | O_CLOEXEC);
+    motor_start = open(MOTOR_DIR "activate", O_WRONLY | O_CLOEXEC);
+}
+
+/* The motor's driver plays 20 ms or less as a crisp tap and more as a buzz; 0 stops it */
+static void motor(int ms) {
+    char text[16];
+    int n = snprintf(text, sizeof text, "%d", ms);
+    if (ms && pwrite(motor_time, text, n, 0) != n) return;
+    if (pwrite(motor_start, ms ? "1" : "0", 1, 0) != 1) return;
+}
+
+static struct { int blocks, quiet, peak; int64_t buzz_until; } shake;
+
+static void tap(void) { motor(shake.peak > 20000 ? 20 : shake.peak > 9000 ? 15 : 10); }
+
+static void end_shake(void) {
+    if (shake.buzz_until) motor(0);
+    else if (shake.blocks == 1) tap();
+    memset(&shake, 0, sizeof shake);
+}
+
+/* One 5 ms block: a burst starts as a tap, and becomes a buzz if it goes on */
+static void feel_block(int peak, int64_t now) {
+    if (!shake.blocks && peak < BLOCK_ON) return;
+    if (peak < BLOCK_OFF) { if (++shake.quiet > (shake.buzz_until ? 3 : 0)) end_shake(); return; }
+    shake.quiet = 0;
+    shake.blocks++;
+    if (peak > shake.peak) shake.peak = peak;
+    if (shake.blocks == 2) tap(); /* the first block may hold only the start of it */
+    if (shake.blocks > BUZZ_BLOCKS && now >= shake.buzz_until) { motor(BUZZ_MS); shake.buzz_until = now + BUZZ_MS * 4 / 5; }
+}
+
+static void *vibration_thread(void *arg) {
+    int listen_fd = (int)(intptr_t)arg, peak = 0, count = 0;
+    bool told = false;
+    for (;;) {
+        int fd = accept4(listen_fd, NULL, NULL, SOCK_CLOEXEC);
+        if (fd < 0) { usleep(RESEND_MS * 1000); continue; }
+        if (!told) LOG("vibration link open"); /* iOS opens it again for every few taps */
+        told = true;
+        for (;;) {
+            int16_t s[4096];
+            struct pollfd p = {fd, POLLIN, 0};
+            if (poll(&p, 1, shake.blocks ? VIBRATION_GAP_MS : -1) == 0) { end_shake(); peak = count = 0; continue; }
+            ssize_t n = recv(fd, s, sizeof s, 0);
+            if (n <= 0) break;
+            for (int i = 0; i < n / 2; i++) {
+                int v = abs(s[i]);
+                if (v > peak) peak = v;
+                if (++count == BLOCK) { feel_block(peak, now_ms()); peak = count = 0; }
+            }
+        }
+        end_shake();
+        peak = count = 0;
+        close(fd);
+    }
+    return NULL;
+}
+
+static int listen_for_vibration(const char *path) {
+    struct sockaddr_un a = {.sun_family = AF_UNIX};
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
+    int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    unlink(path);
+    if (fd >= 0 && !bind(fd, (struct sockaddr *)&a, sizeof a) && !chmod(path, 0600) && !listen(fd, 2)) return fd;
+    LOG("no vibration, cannot listen on %s: %s", path, strerror(errno));
+    if (fd >= 0) close(fd);
+    return -1;
+}
+
+static void start_thread(void *(*run)(void *), void *arg) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, run, arg)) LOG("cannot start a thread");
+    else pthread_detach(t);
+}
+
 static int listen_for_touches(void) {
     struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = INPUT_SOCKET};
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -320,13 +464,20 @@ int main(int argc, char **argv) {
         LOG("cannot run %s: %s", argv[2], strerror(errno));
         return 127;
     }
-    if (argc < 2 || argv[1][0] == '-') { fprintf(stderr, "usage: %s PANEL_SOCKET [WIDTHxHEIGHT [BATTERY_SOCKET]] | --run PROGRAM [ARGS...]\n", argv[0]); return 2; }
+    if (argc < 2 || argv[1][0] == '-') { fprintf(stderr, "usage: %s PANEL_SOCKET [WIDTHxHEIGHT [BATTERY_SOCKET [SOUND_SOCKET [VIBRATION_SOCKET]]]] | --run PROGRAM [ARGS...]\n", argv[0]); return 2; }
     if (argc > 2 && (sscanf(argv[2], "%dx%d", &screen_w, &screen_h) != 2 || screen_w < 2 || screen_h < 2)) { LOG("bad screen size %s", argv[2]); return 2; }
     signal(SIGPIPE, SIG_IGN);
     listener = listen_for_touches();
     open_readings();
+    open_motor();
     become_shell();
     size_buffers(screen_w, screen_h);
+    if (argc > 4) start_thread(sound_thread, argv[4]);
+    if (argc > 5) {
+        int fd = motor_time >= 0 && motor_start >= 0 ? listen_for_vibration(argv[5]) : -1;
+        if (fd >= 0) start_thread(vibration_thread, (void *)(intptr_t)fd);
+        else LOG("this phone's motor can't be used");
+    }
 
     for (;;) {
         int64_t now = now_ms();

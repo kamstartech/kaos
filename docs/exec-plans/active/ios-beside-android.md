@@ -110,7 +110,10 @@ Each gate can end the project. Stop and report if one fails.
   - Real run on the phone: deleting took about 2 minutes, the download 67 minutes at about 2.5 MB/s, checking 1 minute, unpacking 10 minutes. The Home Screen came 4 minutes after the first start, with no crashes or graphics faults. 33 GB free afterwards.
   - `df` as root counts about 6 GB that Android keeps for itself, so the script reads the free space with `stat -f`.
   - The addresses, byte positions and checksums are fixed in that script. A newer iOS or iDroid needs new ones, tested together.
-- [ ] **6. Extras.** Sound, brightness, notifications, app installs.
+- [ ] **6. Extras.** Brightness, notifications, app installs, microphone. Sound and vibration are done:
+  - 2026-12-29, tested on the phone by ear and by touch. `kaos-ios` copies iDroid's driver (`app/assets/audio/iDroidAudio.driver`) into iOS at start, so older installs get it too.
+  - Sound: `kaos-ios-bridge` reads `--audio-socket` (48 kHz stereo, 32-bit float), makes it 16-bit and writes it to `kaos-audio-bridge`. It keeps playing while Android is on the screen. iOS's volume and Android's media volume are separate.
+  - Vibration: iOS sends the motor's waveform (48 kHz mono, 16-bit) to `haptic.sock` beside its root folder. Bursts of up to 50 ms become a 10, 15 or 20 ms tap by strength, longer ones a buzz, through `duration` and `activate` in `/sys/class/leds/vibrator`. Android's `vibrate_on` setting switches it off at the next start.
 
 ## Instruction count
 
