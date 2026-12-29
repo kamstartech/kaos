@@ -20,10 +20,10 @@ Runs Linux distros alongside or instead of Android. Developed on the Xiaomi Mi M
 | `docs/` | All documentation |
 
 ## Common commands
-Privileged commands go through the [root bridge](docs/design-docs/root-bridge-design.md) on port 30000.
+Privileged commands go through the [root service](docs/design-docs/root-bridge-design.md), `kaos-rootd`.
 ```bash
-echo '/system/bin/kaos-service --distro ubuntu start' | adb shell "nc 127.0.0.1 30000"
-echo '/system/bin/kaos-service --distro ubuntu status' | adb shell "nc 127.0.0.1 30000"
+echo '/system/bin/kaos-service --distro ubuntu start' | adb shell "nc -U /dev/kaos/root.sock"
+echo '/system/bin/kaos-service --distro ubuntu status' | adb shell "nc -U /dev/kaos/root.sock"
 adb shell "reboot deep"      # ROM selector, reboots the phone
 ```
 

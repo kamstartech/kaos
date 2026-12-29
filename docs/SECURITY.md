@@ -14,7 +14,7 @@ This is NOT a hardened device — the goal is flexibility and capability, not lo
 **No `su` binary anywhere in the system.** Root access goes through:
 
 ```
-localhost:30000 → kaos-bridge (u:r:init:s0, UID 0)
+/dev/kaos/root.sock → kaos-rootd checks the caller → root shell
 ```
 
 Detection-resistant because:
@@ -27,14 +27,14 @@ Detection-resistant because:
 
 **Mode:** Permissive, forced at boot in `system/core/init/selinux.cpp` ([notes](references/SELINUX_NOTES.md))  
 **Policy:** Custom policies in `device/xiaomi/perseus/sepolicy/`  
-**Note:** The `kaos-bridge` service label `u:r:init:s0` is what grants it init-level privileges. Do NOT change this label.
+**Note:** The `kaos-rootd` service label `u:r:init:s0` is what grants it init-level privileges. Do NOT change this label.
 
-## Port 30000 Security
+## Root Service Security
 
-- Bound to `127.0.0.1` only (loopback)
-- **No authentication.** Any app on the phone that can open a local socket gets root
-- All commands execute as UID 0 in init context
-- **Do not expose this port to external network interfaces**
+- Only the Kaos app, `adb` and Android's own root programs are let in ([who and how](design-docs/root-bridge-design.md#who-gets-in))
+- Apps, websites and programs inside distros are refused and logged
+- Until 2026-12-29 this was port 30000 with no authentication: any app with internet access got root. **ROM builds from before then still have that hole**
+- **Still open:** the picture, touch and sound sockets in `/dev/socket` accept any app
 
 ## App Compatibility Table
 

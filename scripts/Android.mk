@@ -54,6 +54,15 @@ LOCAL_SRC_FILES         := kaos-input.c
 LOCAL_CFLAGS            := -Wall -Werror
 include $(BUILD_EXECUTABLE)
 
+# kaos-rootd — root shell for the Kaos app and adb only.
+include $(CLEAR_VARS)
+LOCAL_MODULE            := kaos-rootd
+LOCAL_MODULE_TAGS       := optional
+LOCAL_SRC_FILES         := kaos-rootd.c
+LOCAL_SHARED_LIBRARIES  := liblog
+LOCAL_CFLAGS            := -Wall -Werror
+include $(BUILD_EXECUTABLE)
+
 # kaos.c — compiled Kaos helper binary.
 include $(CLEAR_VARS)
 LOCAL_MODULE            := kaos

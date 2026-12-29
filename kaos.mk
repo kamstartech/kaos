@@ -14,7 +14,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 
 # Kaos Scripts → /system/bin/
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/scripts/kaos-bridge:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-bridge \
     $(LOCAL_PATH)/scripts/kaos-service:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-service \
     $(LOCAL_PATH)/scripts/kaos-ios:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-ios \
     $(LOCAL_PATH)/scripts/kaos-starter:$(TARGET_COPY_OUT_SYSTEM)/bin/kaos-starter \
@@ -50,6 +49,7 @@ PRODUCT_COPY_FILES += \
 # Kaos native binaries built from source in scripts/Android.mk
 PRODUCT_PACKAGES += \
     kaos \
+    kaos-rootd \
     kaos-touch-input \
     unshare_kaos \
     kaos-display-bridge \

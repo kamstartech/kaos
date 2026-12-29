@@ -19,17 +19,17 @@ If `ls /data/.stowaway/kali/` returns nothing after an install attempt:
    # Should show: CMD="$2"; ARG1="$3"; ARG2="$4"  (NOT awk-based)
    ```
 2. Re-push if stale: `adb push kaos/scripts/kaos-chroot-install /system/bin/`
-3. Re-run via bridge: `echo 'kaos-chroot-install --distro kali -c restore <archive> /data/.stowaway/kali' | nc 127.0.0.1 30000`
+3. Re-run via bridge: `echo 'kaos-chroot-install --distro kali -c restore <archive> /data/.stowaway/kali' | nc -U /dev/kaos/root.sock`
 
 ## Kaos Apps Not Finding Root
-**Check bridge:**
+**Check the root service** (refusals are in `adb logcat -s kaos-rootd`)**:**
 ```bash
-adb shell "netstat -an | grep 30000"
+adb shell "ls -l /dev/kaos/root.sock"
 ```
 
-**Fix:** Restart bridge service
+**Fix:** Restart the root service
 ```bash
-adb shell "stop kaos-bridge && start kaos-bridge"
+adb shell "stop kaos-rootd && start kaos-rootd"
 ```
 
 ## HybridOS Boot Fails
@@ -46,7 +46,7 @@ adb shell "stop kaos-bridge && start kaos-bridge"
 adb shell "ls /mnt/vendor/persist/hybridos_boot"
 
 # Simulate pre-flight check (without rebooting)
-adb shell "echo 'head -c4 /data/.stowaway/sailfish/sbin/preinit | od -A n -t x1' | nc 127.0.0.1 30000"
+adb shell "echo 'head -c4 /data/.stowaway/sailfish/sbin/preinit | od -A n -t x1' | nc -U /dev/kaos/root.sock"
 # Expected: 23 21 2f 62 (#!/b = shell script, OK)
 
 # Trigger deep reboot into SailfishOS (CAUTION: reboots device)

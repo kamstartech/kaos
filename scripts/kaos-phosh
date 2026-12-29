@@ -1,9 +1,8 @@
 #!/system/bin/sh
 # Kaos Phosh Launcher
-# Uses the root bridge (port 30000) to start Phosh in kali namespace
+# Uses the kaos-rootd service to start Phosh in kali namespace
 # This is more reliable than direct chroot
 
-BRIDGE_PORT=30000
 DISTRO="kali"
 LOG="/data/.stowaway/kali/var/log/phosh-start.log"
 
@@ -12,7 +11,7 @@ log() {
 }
 
 send_cmd() {
-    echo "$1" | nc 127.0.0.1 $BRIDGE_PORT
+    echo "$1" | /system/bin/nc -U /dev/kaos/root.sock
 }
 
 do_start() {

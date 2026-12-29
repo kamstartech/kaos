@@ -6,11 +6,11 @@
 
 ## Constraints
 
-- **Root Access via Port 30000:** Root access is strictly handled via the localhost TCP bridge — do not call the `su` binary directly.
+- **Root Access via kaos-rootd:** Root access is strictly handled via `/dev/kaos/root.sock`, for the Kaos app and adb only — do not call the `su` binary directly.
 - **Kernel 4.9:** systemd runs as namespace PID 1. `kaos-init` is only the fallback when a rootfs has no systemd or no private cgroup hierarchy could be mounted.
 - **Safe Seeding:** [distros.conf](scripts/distros.conf) copies must check `[ -f ... ]` to avoid wiping user registry changes.
 - **Data Encryption Bypass:** Any directory under `/data/` that is needed before FBE keys are unlocked (e.g. `/data/.stowaway`) must be declared with `encryption=None`.
-- **Bridge Context:** The bridge service must maintain the `seclabel u:r:init:s0` directive.
+- **Root Service Context:** The `kaos-rootd` service must maintain the `seclabel u:r:init:s0` directive.
 - **Dynamic Partition Detection:** Android partition block paths are resolved at boot by the `/kaos.init` hook (`hybris/droid-configs/sparse/kaos.init`, run by the trampoline before init handoff), which populates `/run/droid/*` for the native `.mount` units. The old `droid-mount-setup.service` was removed 2026-08-17 — do not reintroduce `Requires=`/`After=droid-mount-setup.service` into the `.mount` units or `droid-hal-prepare.service`.
 
 ## Working Here
@@ -21,10 +21,10 @@ adb push kaos/scripts/{script} /system/bin/
 adb shell "chmod 755 /system/bin/{script}"
 ```
 
-Verify bridge after any bridge/init.rc change:
+Verify the root service after any kaos-rootd/init.rc change:
 ```bash
-adb shell "netstat -an | grep 30000"
-adb shell "echo id | nc 127.0.0.1 30000"
+adb shell "ls -l /dev/kaos/root.sock"
+adb shell "echo id | nc -U /dev/kaos/root.sock"
 ```
 
 Verify namespace after service changes:
@@ -40,7 +40,7 @@ All docs are in [docs/](docs/README.md). Read [STATUS](docs/STATUS.md) and the n
 
 | File | Purpose |
 |------|---------|
-| [kaos-bridge](scripts/kaos-bridge) | Port 30000 loopback root bridge server. |
+| [kaos-rootd](scripts/kaos-rootd.c) | Root shell for the Kaos app and adb only. |
 | [kaos-service](scripts/kaos-service) | Namespace lifecycle daemon manager. |
 | [kaos-starter](scripts/kaos-starter) | Command-line client for namespaces. |
 | [kaos-chroot-install](scripts/kaos-chroot-install) | Helper for extracting distribution tarballs. |

@@ -9,7 +9,7 @@ metadata:
 
 ## How Work Is Done Here
 
-1. **Security through isolation, not through hiding.** Root access is granted via a privileged bridge (Port 30000) running in init context — not via `su` binary. Apps don't need to detect root; they get an explicit privileged channel. This is more auditable than setuid hacks and survives Android 15 sandbox restrictions.
+1. **Security through isolation, not through hiding.** Root access is granted via a privileged service (`kaos-rootd`) running in init context — not via `su` binary. Apps don't need to detect root; they get an explicit privileged channel. This is more auditable than setuid hacks and survives Android 15 sandbox restrictions.
 
 2. **Android is the hardware substrate, not the target OS.** Android provides the kernel, HAL drivers, and display server. The goal is to expose that hardware to Linux userspace via LibHybris. Android is a means, not an end.
 
@@ -23,7 +23,7 @@ metadata:
 
 7. **Agents write code; humans set direction.** Architectural decisions (new distro support, display method changes, kernel config changes) require human review. Script and logic changes can be agent-authored.
 
-8. **Verify on device, not just in simulation.** This is a ROM project — the only ground truth is the running device. `adb shell + nc 127.0.0.1 30000` is the canonical verification method for root bridge. Log everything to `/data/adb/*.log`.
+8. **Verify on device, not just in simulation.** This is a ROM project — the only ground truth is the running device. `adb shell + nc -U /dev/kaos/root.sock` is the canonical verification method for the root service. Log everything to `/data/adb/*.log`.
 
 ## Forbidden Patterns
 

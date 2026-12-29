@@ -1,11 +1,10 @@
 #!/system/bin/sh
 # Kali Native — Namespace Launcher
-# Uses the kaos-bridge to start kali_native in a namespace with Phosh
+# Uses the kaos-rootd service to start kali_native in a namespace with Phosh
 
 DISTRO="kali_native"
 STOWAWAY="/data/.stowaway"
 CHROOT="$STOWAWAY/$DISTRO"
-BRIDGE_PORT=30000
 LOG="$CHROOT/var/log/native-start.log"
 
 log() {

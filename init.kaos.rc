@@ -32,16 +32,16 @@ on boot
 
 # === Kaos Services ===
 
-# Step 1: Root Bridge (The "Server")
-# This provides root access to the rest of the system via port 30000
-service kaos-bridge /system/bin/kaos-bridge
+# Step 1: Root service (The "Server")
+# Gives a root shell to the Kaos app and adb only, over /dev/kaos/root.sock
+service kaos-rootd /system/bin/kaos-rootd
     class late_start
     user root
     group root
     seclabel u:r:init:s0
 
 # Step 2: Initializer (The "Client")
-# This tells the bridge to start the chroot, mounts, and namespace
+# This tells the root service to start the chroot, mounts, and namespace
 service kaos-initializer /system/bin/sh -c "sleep 5; /system/bin/kaos-starter auto-boot"
     class late_start
     user shell
@@ -52,7 +52,7 @@ service kaos-initializer /system/bin/sh -c "sleep 5; /system/bin/kaos-starter au
 # === Triggers ===
 
 on property:sys.boot_completed=1
-    start kaos-bridge
+    start kaos-rootd
     start kaos-initializer
     # If a cold-boot ROM selection is pending, trigger the handover now
     # that Android is fully booted (same as "adb shell reboot hybridos,<distro>").

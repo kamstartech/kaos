@@ -25,11 +25,11 @@ There are no SLOs or error budgets — this is a single-device development ROM.
 ### Verifying Boot Health
 
 ```bash
-# Bridge up?
-adb shell "netstat -an | grep 30000"
+# Root service up?
+adb shell "ls -l /dev/kaos/root.sock"
 
 # Auto-boot working?
-adb shell "echo '/system/bin/kaos-service --distro kali status' | nc 127.0.0.1 30000"
+adb shell "echo '/system/bin/kaos-service --distro kali status' | nc -U /dev/kaos/root.sock"
 # Expected: Active (PID <n>)
 
 # Logs

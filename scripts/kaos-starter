@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # Kaos Namespace Starter
-# Uses the kaos-bridge (port 30000) to control namespace with root permissions
+# Uses the kaos-rootd service to control namespace with root permissions
 # Supports: Multi-distro via --distro flag (HybridOS mode) or official Kali paths
 
 # === Load Distro Library ===
@@ -19,12 +19,11 @@ parse_distro_flag "$@"
 resolve_distro "${_DISTRO_ARG}"
 set -- $_REMAINING_ARGS
 
-BRIDGE_PORT=30000
-BRIDGE_ADDR=127.0.0.1
+ROOT_SOCKET=/dev/kaos/root.sock
 INSTALL_DIR="/data/local/kaos_install"
 
 send_command() {
-    echo "$1" | /system/bin/nc $BRIDGE_ADDR $BRIDGE_PORT
+    echo "$1" | /system/bin/nc -U $ROOT_SOCKET
 }
 
 detect_arch() {
@@ -220,7 +219,7 @@ case "$1" in
         done
         
         if [ $TRIES -eq $MAX_TRIES ]; then
-            echo "ERROR: Root bridge not ready after $MAX_TRIES seconds"
+            echo "ERROR: Root service not ready after $MAX_TRIES seconds"
             exit 1
         fi
         

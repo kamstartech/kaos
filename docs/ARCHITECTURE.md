@@ -22,7 +22,7 @@
 │  LibHybris  │  │  Distro Boot          │  │  Trampoline/       │
 │  compat/    │  │  Subsystem            │  │  MultiROM          │
 │  layers     │  │  kaos/scripts/        │  │  system/extras/    │
-│             │  │  Port 30000 Bridge    │  │  multirom/         │
+│             │  │  kaos-rootd (root)    │  │  multirom/         │
 └──────┬──────┘  └────────────┬──────────┘  └────────┬───────────┘
        │                      │                       │
 ┌──────▼──────────────────────▼───────────────────────▼───────────┐
@@ -60,7 +60,7 @@ Android → reboot deep → trampoline (PID 1, DRM text UI)
 
 ### Kaos (Namespace, not switch_root)
 ```
-Android boot → kaos-bridge starts (Port 30000, init context)
+Android boot → kaos-rootd starts (/dev/kaos/root.sock, init context)
   → kaos-initializer → kaos-starter auto-boot
   → kaos-service starts namespace for active distro
   → bind-mounts: /dev/dri, /dev/input, /proc, /sys
@@ -84,7 +84,7 @@ Android boot → kaos-bridge starts (Port 30000, init context)
 
 ### 3. Distro Boot Subsystem (`kaos/`)
 **Owns:** Root bridge, namespace lifecycle, distro registry, Android apps  
-**Rule:** Root access ALWAYS through Port 30000 bridge — never `su` binary  
+**Rule:** Root access ALWAYS through `kaos-rootd` — never `su` binary  
 **Rule:** `distros.conf` at `/data/.stowaway/` is seeded once (first boot only)  
 **See:** `kaos/AGENTS.md`
 
@@ -104,9 +104,9 @@ Android boot → kaos-bridge starts (Port 30000, init context)
 
 ```
 Android App / Script
-    │ TCP to localhost:30000
+    │ /dev/kaos/root.sock
     ▼
-kaos-bridge (u:r:init:s0, UID 0)
+kaos-rootd (checks the caller, UID 0)
     │ fork + exec
     ▼
 Command runs as root in Android init context
@@ -116,9 +116,9 @@ Command runs as root in Android init context
 
 ```
 Phosh App (Android)
-    │ TCP to localhost:30000
+    │ /dev/kaos/root.sock
     ▼
-kaos-bridge → kaos-chroot-install
+kaos-rootd → kaos-chroot-install
     │ extracts archive to /data/.stowaway/{distro}/
     ▼
 kaos-service --distro X start
@@ -133,7 +133,7 @@ distro running in isolated PID namespace
 
 | Integration | Technology | Notes |
 |-------------|-----------|-------|
-| Android → Linux root | TCP Port 30000 | Bridge runs as u:r:init:s0 |
+| Android → Linux root | `/dev/kaos/root.sock` | `kaos-rootd` runs as u:r:init:s0 |
 | Linux → Android hardware | LibHybris `.so` wrappers | dlopen Android HAL drivers |
 | Display passthrough (Method 1) | `phosh-display-bridge` (C++) → SurfaceFlinger | Via libhybris |
 | Display passthrough (Method 2) | Headless Phoc → ffmpeg → PhoshDisplayActivity | App-based |

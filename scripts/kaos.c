@@ -3,16 +3,15 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/socket.h>
-#include <arpa/inet.h>
+#include <sys/un.h>
 
-/* kaos: Unified Kaos Bridge Client */
+/* kaos: client for the kaos-rootd service */
 
-#define BRIDGE_PORT 30000
-#define BRIDGE_ADDR "127.0.0.1"
+#define ROOT_SOCKET "/dev/kaos/root.sock"
 
 int main(int argc, char *argv[]) {
     int sock;
-    struct sockaddr_in server;
+    struct sockaddr_un server = { .sun_family = AF_UNIX, .sun_path = ROOT_SOCKET };
     char buffer[4096];
     char command[4096] = {0};
 
@@ -28,18 +27,14 @@ int main(int argc, char *argv[]) {
         strcat(command, "\n");
     }
 
-    sock = socket(AF_INET, SOCK_STREAM, 0);
+    sock = socket(AF_UNIX, SOCK_STREAM, 0);
     if (sock == -1) {
         perror("socket");
         return 1;
     }
 
-    server.sin_addr.s_addr = inet_addr(BRIDGE_ADDR);
-    server.sin_family = AF_INET;
-    server.sin_port = htons(BRIDGE_PORT);
-
     if (connect(sock, (struct sockaddr *)&server, sizeof(server)) < 0) {
-        fprintf(stderr, "[kaos] Error: Root Bridge not running on port %d\n", BRIDGE_PORT);
+        fprintf(stderr, "[kaos] Error: root service not running (%s)\n", ROOT_SOCKET);
         return 1;
     }
 
@@ -47,6 +42,7 @@ int main(int argc, char *argv[]) {
         perror("send");
         return 1;
     }
+    shutdown(sock, SHUT_WR); /* no more commands, so the shell exits when this one is done */
 
     int n;
     while ((n = recv(sock, buffer, sizeof(buffer)-1, 0)) > 0) {
