@@ -1880,6 +1880,7 @@ else
     for svc in \
         sensorfwd.service \
         bluetooth.service bluebinder.service \
+        NetworkManager.service wpa_supplicant.service \
         droid-hal-init.service droid-late-start.service; do
         ln -sf /dev/null "$MASK_DIR/$svc"
     done
