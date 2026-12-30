@@ -56,9 +56,11 @@ service kaos-initializer /system/bin/sh -c "sleep 5; /system/bin/kaos-starter au
 on property:sys.boot_completed=1
     start kaos-rootd
     start kaos-initializer
-    # If a cold-boot ROM selection is pending, trigger the handover now
-    # that Android is fully booted (same as "adb shell reboot hybridos,<distro>").
-    hybridos_auto_boot
+    # Turn the start menu back on after recovery skipped it once
+    # copy refuses files that others can write to
+    chmod 0644 /mnt/vendor/persist/trampoline_primary.skipped
+    copy /mnt/vendor/persist/trampoline_primary.skipped /mnt/vendor/persist/trampoline_primary
+    rm /mnt/vendor/persist/trampoline_primary.skipped
 
 # Status property triggers (for UI/Kaos App)
 on property:kaos.chroot.mounted=true

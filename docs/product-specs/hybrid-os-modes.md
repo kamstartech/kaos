@@ -19,11 +19,11 @@
 - SSH accessible on Port 22 from within Android (or external network)
 - Trigger: `kaos-starter start` or auto-boot at Android startup
 
-### Mode 3: Full Linux (switch_root / reboot deep)
+### Mode 3: Full Linux (full restart)
 - Android userspace completely replaced
 - Linux distro takes PID 1 via `switch_root`
 - Full hardware access (no Android mediation)
-- Trigger: `reboot deep` → ROM selector → select distro
+- Trigger: `reboot` → ROM selector → select distro
 - Return to Android: cold reboot (default selection is Android)
 
 ## Switching
@@ -31,7 +31,7 @@
 | From | To | Method |
 |------|----|--------|
 | Android | HybridOS | `kaos-starter start` |
-| Android | Full Linux | `reboot deep` or `reboot hybridos,{distro}` |
+| Android | Full Linux | `reboot` and the ROM selector, or `reboot hybridos,{distro}` |
 | HybridOS | Android | `kaos-starter stop` |
 | Full Linux | Android | Reboot (hardware power button) |
 
@@ -41,5 +41,5 @@
 - [ ] Namespace starts: `kaos-service --distro kali status` → Active
 - [ ] Namespace login: `kaos-starter --distro kali exec /bin/bash` → kali shell
 - [ ] Phosh UI reachable via Android app
-- [ ] `reboot deep` shows ROM selector on device screen
+- [ ] `reboot` shows ROM selector on device screen
 - [ ] `reboot hybridos,kali` boots directly into Kali

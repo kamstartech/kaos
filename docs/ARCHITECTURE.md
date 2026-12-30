@@ -48,9 +48,9 @@ bootloader → kernel → first_stage_init (trampoline binary as /init)
   → second_stage init (AOSP init) → Android userspace → Kaos bridge
 ```
 
-### Reboot Deep (ROM Selector)
+### ROM Selector
 ```
-Android → reboot deep → trampoline (PID 1, DRM text UI)
+Android → reboot → trampoline (PID 1, DRM text UI)
   → user selects distro via VOL UP/DOWN + POWER
   → multirom.c loads distro → hybridos_switch_root():
     Phase 1-4: mount/unmount proc/sys/devtmpfs, lazy-unmount
@@ -139,7 +139,7 @@ distro running in isolated PID namespace
 | Display passthrough (Method 2) | Headless Phoc → ffmpeg → PhoshDisplayActivity | App-based |
 | Distro persistence | `/data/.stowaway/` (`encryption=None`) | Cold-boot accessible |
 | Distro registry | `distros.conf` (INI format) | Parsed by `distros-lib.sh` |
-| ROM selection | Trampoline DRM text UI (VOL/POWER keys) | `reboot deep` trigger |
+| ROM selection | Trampoline DRM text UI (VOL/POWER keys) | Any restart, when `trampoline_primary` exists |
 
 ---
 

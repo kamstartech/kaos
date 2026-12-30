@@ -6,7 +6,7 @@ This is a ROM project. "Reliability" means:
 - Device boots to Android on every cold boot
 - Root bridge starts and accepts connections after every boot
 - Distro namespaces start without manual intervention (auto-boot)
-- `reboot deep` consistently shows the ROM selector
+- A normal restart consistently shows the ROM selector
 - Distro installations are atomic (no partial extracts left)
 
 There are no SLOs or error budgets — this is a single-device development ROM.

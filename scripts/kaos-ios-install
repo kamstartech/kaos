@@ -5,7 +5,7 @@
 # then "INSTALLED" or "ERROR: <what to tell the user>". Stopped half-way, the next run continues the download.
 
 umask 022
-IOS_DIR="${KAOS_IOS_DIR:-/data/local/tmp/idroid}"
+IOS_DIR="${KAOS_IOS_DIR:-/data/.stowaway/ios}"
 FW="$IOS_DIR/firmware"
 MARK="$IOS_DIR/.installing"             # while it exists, kaos-ios doesn't count iOS as installed
 LOCK="/data/local/tmp/kaos-ios-install.pid"

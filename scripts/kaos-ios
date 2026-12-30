@@ -13,7 +13,7 @@ esac
 umask 022
 
 DISTRO_NAME="ios"
-IOS_DIR="${KAOS_IOS_DIR:-/data/local/tmp/idroid}"
+IOS_DIR="${KAOS_IOS_DIR:-/data/.stowaway/ios}"
 LIBS="$IOS_DIR/app/lib/arm64-v8a"
 PANEL="$IOS_DIR/tmp/panel.sock"
 BATTERY="$IOS_DIR/tmp/battery.sock"

@@ -24,7 +24,7 @@ Privileged commands go through the [root service](docs/design-docs/root-bridge-d
 ```bash
 echo '/system/bin/kaos-service --distro ubuntu start' | adb shell "nc -U /dev/kaos/root.sock"
 echo '/system/bin/kaos-service --distro ubuntu status' | adb shell "nc -U /dev/kaos/root.sock"
-adb shell "reboot deep"      # ROM selector, reboots the phone
+adb reboot                   # restarts the phone and shows the ROM selector
 ```
 
 Kaos can include penetration testing tools. Use them only on systems you own or have permission to test.

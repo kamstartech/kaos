@@ -142,6 +142,8 @@ A count does not show whether iOS checks for support before using them.
 
 iOS draws at 1170x2532 and the phone is 1080x2340, almost the same shape, so scaling is enough. With the graphics chip on, iDroid can pass finished pictures as buffer handles (`idroid-display`), which avoids copying about 12 MB per picture. Start with the simple path.
 
+**Storage.** `/data/.stowaway` is not encrypted, so neither is what is saved in iOS. All systems share this; encryption comes later.
+
 **User and safety.** `ikernel` should not run as root: iOS apps would then be one bug away from full control of the phone. It runs as Android's `shell` user (2000) for now. An ID of its own would be safer; keep it below 10000, because Android's firewall blocks higher ones (see [Ubuntu Touch](ubuntu-touch-beside-android.md)). The screen link is a private socket file, because any app on the phone could use the TCP port to watch and control iOS.
 
 ## License
@@ -151,4 +153,4 @@ iOS draws at 1170x2532 and the phone is 1080x2340, almost the same shape, so sca
 
 ## Undo
 
-Everything until gate 5 lives in `/data/local/tmp/idroid`. Deleting that folder removes iOS completely. Its `firmware` folder (10.8 GB) is only needed to unpack again. Android, the distros and the boot image are not touched.
+iOS lives in `/data/.stowaway/ios` from 2026-12-30 (before that in `/data/local/tmp/idroid`, a test folder). Deleting that folder removes iOS completely. Its `firmware` folder (10.8 GB) is only needed to unpack again. Android, the distros and the boot image are not touched.

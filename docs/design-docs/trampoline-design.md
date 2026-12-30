@@ -32,9 +32,10 @@ The old `first_stage_init.cpp` hook was removed; it ran before framebuffer and i
 
 | Method | When | How |
 |--------|------|-----|
-| `reboot deep` | From running Android | `adb shell "reboot deep"` or via code |
-| `reboot hybridos,{distro}` | Direct boot to specific distro | Bypasses selector UI |
-| Cold-boot menu | At power-on | Needs the `trampoline_primary` flag file |
+| Start menu | Every start | Needs the `trampoline_primary` flag file |
+| `reboot hybridos,{distro}` | Straight into one distro | Saves the name in `hybridos_boot_distro`, does a full restart, skips the menu; used once |
+
+`reboot deep` was removed on 2026-12-30: it switched systems on top of a half-closed Android, and every choice failed.
 
 ## `switch_root` Phase Sequence
 
