@@ -6,9 +6,9 @@ SPARSE=../../../../hybris/droid-configs/sparse; T=/data/local/tmp/kaos-ut-direct
 CC=$(ls -d "${ANDROID_NDK:-$HOME/Android/Sdk/ndk}"/*/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android34-clang | tail -1)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 "$CC" -O1 -Wall -o "$W/iso" iso.c
-cp setup.sh "$W/"; cp -r files "$W/"; cp ../layer/usr/bin/aa-exec ../../device.conf "$W/"
+cp setup.sh "$W/"; cp -r files $SPARSE/../shared-files "$W/"; cp ../layer/usr/bin/aa-exec ../../device.conf "$W/"
 mkdir "$W/sparse"
-tar -C $SPARSE -cf - kaos.init $S/{system_root,system,vendor,vendor-firmware_mnt,vendor-bt_firmware,system_ext,product,odm,mnt-vendor-persist}.mount \
+tar -C $SPARSE -cf - kaos.init $(sed '/^#/d; s/ .*//' $SPARSE/../shared-files | sort -u) \
     $S/kaos-droid-hal-{prepare,init}.service usr/local/sbin/kaos-droid-hal-{prepare,init}.sh usr/libexec/droid-hybris/system/bin/linkerconfig \
     usr/share/perseus-audio-policy/audio_policy_configuration.xml | tar -C "$W/sparse" -xf -
 adb shell "rm -rf $T"; adb push -q "$W/." $T

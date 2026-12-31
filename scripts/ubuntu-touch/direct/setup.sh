@@ -26,8 +26,9 @@ put() { [ ! -d "$R/$3" ] || rm -r "$R/$3"; mkdir -p "$(dirname "$R/$3")"; cp "$S
 put 755 sparse/kaos.init kaos.init
 put 644 device.conf usr/local/share/kaos/device.conf
 mkdir -p "$R/$W/local-fs.target.wants" "$R/$W/graphical.target.wants"
-for u in system_root system vendor vendor-firmware_mnt vendor-bt_firmware system_ext product odm mnt-vendor-persist; do
-    put 644 sparse/$S/$u.mount $S/$u.mount; ln -sfn /$S/$u.mount "$R/$W/local-fs.target.wants/$u.mount"
+grep -v '^#' "$SRC/shared-files" | while read -r from to; do
+    put 644 "sparse/$from" "${to:-$from}"
+    case $from in *.mount) ln -sfn "/$from" "$R/$W/local-fs.target.wants/${from##*/}";; esac
 done
 for u in kaos-droid-hal-prepare kaos-droid-hal-init; do
     put 755 sparse/usr/local/sbin/$u.sh usr/local/sbin/$u.sh; put 644 sparse/$S/$u.service $S/$u.service
@@ -41,17 +42,14 @@ sed -i 's#dir\.system = /usr/bin/#dir.system = /usr/#g; s#\^dir\\\.system = /usr
 mkdir -p "$R/usr/lib/hybris"; rm -rf "$R/usr/lib/hybris/libhybris"; cp -r $KALI/usr/lib/hybris/libhybris "$R/usr/lib/hybris/"
 for f in $KALI/usr/lib/hybris/*.so.*; do cp -P "$f" "$R/usr/lib/hybris/"; done
 for f in "$R"/usr/lib/hybris/lib*.so.?; do ln -sfn "/usr/lib/hybris/${f##*/}" "$R/$A/${f##*/}"; done
-cp $KALI/usr/local/lib/kaos-tls-padding.so $KALI/usr/local/lib/kaos-selinux-disable.so $TOP/.beside/ubuntu-touch/layer/usr/lib/hybris/kaos-fixes.so "$R/usr/lib/hybris/"
+mkdir -p "$R/usr/local/lib"; cp $KALI/usr/local/lib/kaos-selinux-disable.so "$R/usr/local/lib/"; rm -f "$R/usr/lib/hybris/kaos-selinux-disable.so"
+cp $KALI/usr/local/lib/kaos-tls-padding.so $TOP/.beside/ubuntu-touch/layer/usr/lib/hybris/kaos-fixes.so "$R/usr/lib/hybris/"
 printf '/usr/lib/hybris/%s\n' kaos-tls-padding.so kaos-fixes.so > "$R/etc/ld.so.preload"
 
 cp -r "$SRC"/files/. "$R/"
 cp "$SRC/aa-exec" "$R/usr/bin/aa-exec"; chmod 755 "$R/usr/bin/aa-exec" "$R/usr/local/sbin/kaos-direct-diag.sh"
 L=usr/share/ubuntu-touch-session/lsc-wrapper
 sed '/^export LD_PRELOAD=/d' "$UT/$L" > "$R/$L"
-for d in $W etc/systemd/user; do
-    mkdir -p "$R/$d/dbus.service.d"; printf '[Service]\nEnvironment=LD_PRELOAD=/usr/lib/hybris/kaos-selinux-disable.so\n' > "$R/$d/dbus.service.d/10-kaos-no-selinux.conf"
-done
-mkdir -p "$R/$W/service.d"; printf '[Service]\nProtectProc=default\nProcSubset=all\n' > "$R/$W/service.d/kaos-procfs.conf"
 ln -sfn /$W/kaos-direct-diag.service "$R/$W/multi-user.target.wants/kaos-direct-diag.service"
 
 # The image scans for devices from its container; without that scan the partitions and the touchscreen stay unknown
@@ -104,12 +102,12 @@ for s in lxc lxc-net lxc-monitord lxc-android-config lxc-android-config-mount-ap
     lxc-android-config-cleanup-boothooks-backup lxc-android-config-apply-sysctls mount-android-system mount-android-partitions mount-halium-overlay \
     android-set-boot-completion-property device-hacks factory-wipe usb-rescue-mode-off boot-hooks-new-version \
     apparmor click-apparmor snapd snapd.apparmor snapd.autoimport snapd.core-fixup snapd.recovery-chooser-trigger snapd.seeded \
-    aethercast biometryd update-machine-info-from-deviceinfo mechanicd nfcd ofono sensorfwd usb-moded zram-touch \
+    aethercast biometryd update-machine-info-from-deviceinfo mechanicd nfcd sensorfwd usb-moded zram-touch \
     plymouth-start plymouth-read-write plymouth-quit plymouth-quit-wait systemd-repart systemd-firstboot e2scrub_reap ubuntu-advantage ua-reboot-cmds ufw; do
     ln -sfn /dev/null "$R/$W/$s.service"
 done
 # Copies made before these worked still have them off
-for s in hfd-service bluebinder bluetooth bluetooth-touch; do [ "$(readlink "$R/$W/$s.service")" != /dev/null ] || rm "$R/$W/$s.service"; done
+for s in hfd-service bluebinder bluetooth bluetooth-touch ofono; do [ "$(readlink "$R/$W/$s.service")" != /dev/null ] || rm "$R/$W/$s.service"; done
 for s in snapd.socket force-adb.path; do ln -sfn /dev/null "$R/$W/$s"; done
 for g in lxc-android-config-charger-generator snapd-generator systemd-gpt-auto-generator; do ln -sfn /dev/null "$R/etc/systemd/system-generators/$g"; done
 mkdir -p "$R/var/log/journal"

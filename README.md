@@ -19,6 +19,8 @@ Runs Linux distros alongside or instead of Android. Developed on the Xiaomi Mi M
 | `init.kaos.rc`, `kaos.mk` | Android services and build wiring |
 | `docs/` | All documentation |
 
+Files that every Linux system needs live once, in the SailfishOS repo `hybris/droid-configs`: `shared-files` lists them, and `build-rootfs.sh` and `ubuntu-touch/direct/` read that list.
+
 ## Common commands
 Privileged commands go through the [root service](docs/design-docs/root-bridge-design.md), `kaos-rootd`.
 ```bash
