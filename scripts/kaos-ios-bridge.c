@@ -52,6 +52,10 @@
 #define SCREEN_OFF 0x04
 #define SCREEN_LEVEL 0x05     /* and 16 bits: 0 dark, 65535 full */
 #define BUTTON_DEVICES 4
+#ifndef SHORTEST_LOCK_S
+#define SHORTEST_LOCK_S 30    /* the least iOS offers */
+#endif
+#define QUIET 30              /* out of 32767: less is silence */
 #define FINGERS 10 /* the display bridge numbers fingers 0 to 9, and its wake-up tap 10 */
 #define BLACK 3
 #define BATTERY_CHECK_MS 5000
@@ -186,6 +190,8 @@ static bool direct;
 static bool lit = true;          /* what the panel was last told */
 static uint32_t slider, slider_told; /* iOS's brightness: 1 to 65537, 0 when it has not said */
 static _Atomic float volume = 1;
+static _Atomic int64_t last_sound;
+static int64_t last_used;        /* touch, button or the screen coming on */
 
 static void read_buttons(int i) {
     static int64_t pressed;
@@ -193,6 +199,7 @@ static void read_buttons(int i) {
     ssize_t n;
     while ((n = read(buttons[i], &e, sizeof e)) == sizeof e) {
         if (e.type != EV_KEY || e.value > 1) continue;
+        last_used = now_ms();
         if (e.code == KEY_VOLUMEUP || e.code == KEY_VOLUMEDOWN)
             tell_ios((uint32_t[5]){TAG('I', 'D', 'K', 'Y'), 0x0C, e.code == KEY_VOLUMEUP ? 0xE9 : 0xEA, e.value, 0});
         if (e.code != KEY_POWER) continue;
@@ -222,6 +229,47 @@ static void light_panel(void) {
     if (lit != panel_on && tell_panel((uint8_t[1]){panel_on ? SCREEN_ON : SCREEN_OFF}, 1)) lit = panel_on;
 }
 
+/* --- Auto-Lock: iOS's own idle timer never ends here, so this presses its side button --- */
+static const char *after(const char *text, const char *what) {
+    const char *at = text ? strstr(text, what) : NULL;
+    return at ? at + strlen(what) : NULL;
+}
+
+/* Settings > Display & Brightness > Auto-Lock in seconds, 0 for never, -1 when the file does not say */
+static int64_t auto_lock_seconds(const char *path) {
+    static char text[256 * 1024];
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    ssize_t size = fd >= 0 ? read(fd, text, sizeof text - 1) : -1;
+    if (fd >= 0) close(fd);
+    text[size > 0 ? size : 0] = 0;
+    const char *lock = after(after(text, "<key>restrictedValue</key>"), "<key>maxInactivity</key>");
+    const char *end = lock ? strstr(lock, "</dict>") : NULL, *value = after(lock, "<key>value</key>");
+    if (!end || !value || value > end) return -1;
+    value += strspn(value, " \t\r\n");
+    if (strncmp(value, "<integer>", 9) && strncmp(value, "<real>", 6)) return -1;
+    double seconds = strtod(strchr(value, '>') + 1, NULL);
+    return seconds >= SHORTEST_LOCK_S && seconds < INT32_MAX ? (int64_t)seconds : 0;
+}
+
+/* Sound counts as use, or a film would go dark; iOS does not tell us that an app wants the screen on */
+static void lock_when_idle(const char *path, int64_t now) {
+    static int64_t asked;
+    static bool was_on, told;
+    bool touching = false;
+    for (int i = 0; i < FINGERS; i++) touching |= finger_down[i];
+    if (touching || (panel_on && !was_on)) last_used = now;
+    was_on = panel_on;
+    int64_t sound = last_sound, idle = now - (sound > last_used ? sound : last_used);
+    if (!panel_on || panel < 0 || latest < 0 || key_up_at || idle < SHORTEST_LOCK_S * 1000 || now - asked < 1000) return;
+    asked = now;
+    int64_t limit = auto_lock_seconds(path);
+    if (limit < 0 && !told) { LOG("cannot read iOS's Auto-Lock setting"); told = true; }
+    if (limit <= 0 || idle < limit * 1000) return;
+    LOG("not used for %lld s: locking", (long long)limit);
+    last_used = now;
+    side_button(true);
+}
+
 static void send_touch(uint32_t finger, uint32_t phase, int32_t x, int32_t y) {
     float fx = (float)x / (screen_w - 1), fy = (float)y / (screen_h - 1);
     fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
@@ -232,6 +280,7 @@ static void send_touch(uint32_t finger, uint32_t phase, int32_t x, int32_t y) {
 }
 
 static void handle_touch(const int32_t t[4]) {
+    last_used = now_ms();
     int32_t action = t[0], finger = t[1];
     if (action == 0 && !panel_on) { if (!key_up_at) side_button(true); return; }
     if (finger < 0 || finger >= FINGERS) return;
@@ -392,6 +441,7 @@ static void play_sound(int fd, uint32_t bits) {
             out[i] = f >= 1 ? 32767 : f <= -1 ? -32767 : f == f ? (int16_t)(f * 32767) : 0;
         }
         float gain = volume;
+        for (size_t i = 0; i < samples; i++) if (abs(out[i]) > QUIET) { last_sound = now_ms(); break; }
         if (gain < 1) for (size_t i = 0; i < samples; i++) out[i] = (int16_t)(out[i] * gain);
         size_t used = samples / 2 * frame;
         memmove(in, in + used, have - used);
@@ -580,6 +630,7 @@ int main(int argc, char **argv) {
     open_readings();
     open_motor();
     direct = getenv("KAOS_IOS_DIRECT") != NULL;
+    const char *auto_lock = getenv("KAOS_IOS_SETTINGS");
     for (int n = 0, i = 0; direct && n < BUTTON_DEVICES && (buttons[n] = open_buttons(&i, true, O_NONBLOCK)) >= 0; n++) {}
     become_shell();
     size_buffers(screen_w, screen_h);
@@ -606,6 +657,7 @@ int main(int argc, char **argv) {
         if (key_up_at && now >= key_up_at) side_button(false);
         present();
         if (direct) light_panel();
+        if (direct && auto_lock) lock_when_idle(auto_lock, now);
 
         struct pollfd p[5 + BUTTON_DEVICES] = {{panel, POLLIN, 0}, {display, POLLIN, 0}, {listener, POLLIN, 0}, {toucher, POLLIN, 0}, {battery, POLLIN, 0}};
         for (int i = 0; i < BUTTON_DEVICES; i++) p[5 + i] = (struct pollfd){buttons[i], POLLIN, 0};

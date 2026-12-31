@@ -316,6 +316,7 @@ reading() { cat "/sys/class/power_supply/battery/$1" 2>/dev/null || echo "$2"; }
 direct() {
     [ "$(getprop kaos.start)" = ios ] && ! android_ui || { echo "ERROR: only for a start from the start menu."; return 1; }
     export KAOS_IOS_VOLUME="$IOS_DIR/root/volume.sock"   # ikernel makes it
+    export KAOS_IOS_SETTINGS="$IOS_DIR/root/private/var/mobile/Library/UserConfigurationProfiles/EffectiveUserSettings.plist"   # has Auto-Lock
     export KAOS_IOS_DIRECT=1                    # kaos-ios-bridge then handles the power button and the panel
     rm -rf "$LOCK"; rm -f "$PID_FILE" "$HELPERS" "$WIFI_DNS"   # left over from before the restart
     start kaos-rootd                            # normally waits for Android's Java side
