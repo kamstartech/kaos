@@ -20,7 +20,7 @@ for d in "$@"; do
 done
 
 echo "Unpacking the compiler from $(basename "$KALI_IMAGE")..."
-docker run -d --name "$C" --platform linux/arm64 --network none debian:bookworm sleep infinity >/dev/null
+docker run -d --name "$C" --platform linux/arm64 --network none arm64v8/debian:bookworm sleep infinity >/dev/null
 xz -dc -T0 "$KALI_IMAGE" | docker exec -i "$C" sh -c 'mkdir /kali && tar -xf - -C /kali --exclude="./usr/share/[!p]*" --exclude="./usr/share/p[!k]*" --exclude="./usr/lib/python3*" --exclude=./usr/lib/firmware --exclude=./usr/lib/modules --exclude=./var --exclude=./home --exclude="./etc/[!a]*"'
 docker cp -q "$W/src" "$C:/kali/src"
 for d in "$@"; do
