@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-30. Results are from the dates shown; the Ubuntu, Debian and Kali overlays were re-tested on 2026-12-28.
+Last updated: 2026-12-31. Results are from the dates shown; the Ubuntu, Debian and Kali overlays were re-tested on 2026-12-28.
 This is the only place that tracks current state. Details live in the linked pages.
 
 ## Distros
@@ -11,9 +11,9 @@ This is the only place that tracks current state. Details live in the linked pag
 |---|---|---|---|
 | Ubuntu (removed from the phone 2026-12-29; image and build script kept) | Phosh | ✅ Phosh, browser, wake on touch, DNS and SSH work (2026-12-28). Gaps [below](#ubuntu-overlay-gaps) | ❌ Reached Android HAL start, then rebooted ([2026-09-23](handoffs/SESSION_HANDOFF_2026-09-23.md)) |
 | Debian | GNOME | ✅ GNOME on the GPU, with picture, touch, keyboard, DNS and SSH (2026-12-28). Installed from the app on 2026-12-29: picture, touch, sound, GPU and internet work, also after updating it from its Software app; keyboard and SSH not rechecked there. Gaps [below](#debian-overlay-gaps) | Not tested. No picture expected: GNOME is set up to run headless, and the image has no hwcomposer libraries (checked 2026-12-30) |
-| Kali | Phosh | ✅ systemd 262 and Phosh on libhybris work, with keyboard, apps and wake on touch (2026-12-28). Installed from the app on 2026-12-30: picture, touch, keyboard, password, internet, time zone and sound work. Gaps [below](#kali-overlay-gaps) | ✅ Phosh on libhybris, ready in 37 to 60 s, unlocked by password. WiFi connects from Kali's own settings, with internet (2026-12-30). An earlier start ran 4.5 hours until the battery was empty. Gaps [below](#kali-cold-boot-gaps) |
+| Kali | Phosh | ✅ systemd 262 and Phosh on libhybris work, with keyboard, apps and wake on touch (2026-12-28). Installed from the app on 2026-12-30: picture, touch, keyboard, password, internet, time zone and sound work. Gaps [below](#kali-overlay-gaps) | ✅ Phosh on libhybris, ready in 37 to 60 s, with a smooth picture, touch, keyboard and power button. WiFi connects from Kali's own settings, with internet (2026-12-30). An earlier start ran 4.5 hours until the battery was empty. Gaps [below](#kali-cold-boot-gaps) |
 | SailfishOS 5.1.0.11 | Lipstick | ✅ Its own systemd and Lipstick, with touch, keyboard, browser, internet, speaker and microphone (2026-12-28). Installed from the app on 2026-12-30: start, picture, touch, keyboard, sound, internet and time zone work; microphone not rechecked there. Gaps [below](#sailfishos-overlay-gaps) | ✅ Boots and works (2026-12-30, checked by the user with `reboot hybridos,sailfish`). The date is wrong without internet. `droid-bootctl` and `bluebinder` fail to start, as on 2026-12-27. Per-feature table in the [tracker](exec-plans/tech-debt-tracker.md) |
-| Ubuntu Touch 24.04-1.7 | Lomiri | ✅ Its own systemd and Lomiri, with touch, keyboard, apps, browser, internet, sound, brightness, notifications and SSH (2026-12-29). Start, Connect and Stop work from the Kaos app. Gaps [below](#ubuntu-touch-overlay-gaps) | Not ready: the installed copy has no `/kaos.init`, so Android's partitions would not be mounted (checked 2026-12-30). TRD-042 in the [tracker](exec-plans/tech-debt-tracker.md) |
+| Ubuntu Touch 24.04-1.7 | Lomiri | ✅ Its own systemd and Lomiri, with touch, keyboard, apps, browser, internet, sound, brightness, notifications and SSH (2026-12-29). Start, Connect and Stop work from the Kaos app. Gaps [below](#ubuntu-touch-overlay-gaps) | ✅ In a separate test copy, `ubuntu-touch-direct` (2026-12-31): Lomiri on libhybris in 46 s, touch, WiFi with internet, sound, vibration, power button, restart, and apps open. Bluetooth sees devices. Gaps [below](#ubuntu-touch-cold-boot-gaps). The copy installed from the app can't do this yet |
 | iOS 27.2.1 | SpringBoard | ✅ Runs on Android through iDroid's engine, with picture, touch, internet, sound and vibration. See [Next steps](#next-steps) | Not possible today: it needs Android running |
 | Droidian | | | In progress, TRD-043 in the [tracker](exec-plans/tech-debt-tracker.md) |
 
@@ -35,12 +35,11 @@ Needs the kernel fixes for `utimensat()` and uevent UUIDs, plus these, all on th
 
 Open:
 
-- `systemd-hostnamed`, `localed`, `timesyncd`, `userdbd` and `power-profiles-daemon` fail with `226/NAMESPACE`. `kaos-service` already works around this beside Android.
-- It never slept in the long run. The battery went from 90% at 18 minutes to empty at 4.5 hours.
-- `vendor.camera-provider-2-4` keeps crashing and restarting, 89 times in eight minutes.
+- `systemd-hostnamed`, `localed`, `timesyncd`, `userdbd` and `power-profiles-daemon` failed with `226/NAMESPACE`, because kernel 4.9 rejects `ProtectProc=invisible`. `service.d/kaos-procfs.conf` turns it off, as `kaos-service` does beside Android. Installed in Kali, not tested there; Ubuntu Touch's cold boot uses the same file and had none of these errors (2026-12-31). `power-profiles-daemon` also uses `PrivateUsers=yes` and may still fail.
+- It never sleeps, and the logs show no attempt to. The battery went from 90% at 18 minutes to empty at 4.5 hours.
+- `vendor.camera-provider-2-4` keeps crashing with signal 11, 89 times in eight minutes. Probable cause: it asks for Android's `ISensorManager`, which a cold boot doesn't have. Plan: don't start it in Kali and Debian, but leave SailfishOS alone, which shares the script.
 - Shutting down took five minutes in the long run; not measured since.
 - Phoc crashed once while starting the graphics, in one of the last two starts, and recovered by itself.
-- The power button locks the phone. Whether the screen goes dark is not confirmed.
 
 ### Ubuntu overlay gaps
 
@@ -83,9 +82,21 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 - System updates find nothing, because UBports has no `perseus` image. OpenStore opens and lists apps; installing one is untested.
 - SSH needs a key: `ssh -p 2222 phablet@localhost` after `adb forward tcp:2222 tcp:22`.
 
+### Ubuntu Touch cold-boot gaps
+
+`scripts/ubuntu-touch/direct/deploy.sh` makes the test copy and leaves the installed one alone. It skips Ubuntu Touch's Android container and starts Android's hardware services the way Kali does. Don't start the copy beside Android.
+
+- Works since 2026-12-31: sound (heard by the user), vibration, Restart with apps open, and the power button (short press for the screen, 2-second hold for the menu).
+- Restart and Power off crashed Lomiri when apps were open: its `closeAllWindows()` breaks when a window goes away inside its loop. `setup.sh` changes `Dialogs.qml` to close the windows itself first. The bug is in Ubuntu Touch's Lomiri, so the installed copy beside Android most likely has it too.
+- Android's AIDL services, such as vibration and power, are found only with `ApiLevel = 35` in `/etc/gbinder.d`. `repowerd` still logs `No PowerHAL interface found`.
+- Bluetooth starts and sees nearby devices since its firmware partition is mounted. Pairing and Bluetooth sound are not tested. Its address differs from the one Android uses; whether it stays the same between starts is not checked.
+- The Camera app opens, but Android's camera service doesn't run and `vendor.camera-provider-2-4` crashes, as in Kali.
+- HTTPS fails until the clock is set over the internet, about 35 s after WiFi connects.
+- Sensors and calls are switched off. The modem starts and Android sees the SIM, but `ofono` still expects the Android container. Sleep is not tested.
+
 ## Next steps
 
-1. **Ubuntu Touch.** Test sound by ear, the microphone and a long sleep. Try it without the `CLONE_PIDFD` workaround.
+1. **Ubuntu Touch.** Cold boot: the modem, Bluetooth pairing, the camera and sleep, then put it in the copy that the app installs. Beside Android: test sound by ear, the microphone and a long sleep. Try it without the `CLONE_PIDFD` workaround.
 2. **SailfishOS.** Test a long sleep and how sound sounds. Camera waits for TRD-038.
 3. **Kali.** Cold boot: the failing services, sleep and the camera service.
 4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture, sound, vibration and the AI key work. Next: test the side-button wake. Open: swiping isn't smooth yet, one early start stalled, and the microphone isn't connected ([plan](exec-plans/active/ios-beside-android.md)).
@@ -94,7 +105,8 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 
 | Change | State | As of |
 |---|---|---|
-| Kali cold-boot fixes in `build-rootfs.sh`, `kaos-droid-hal-init.sh` and `kaos-droid-hal-prepare.sh` (see [gaps](#kali-cold-boot-gaps)) | In Kali on the phone and working, not in a published image | 2026-12-30 |
+| Ubuntu Touch cold boot: `scripts/ubuntu-touch/direct/` | In a test copy on the phone. Not in the app or a published image | 2026-12-31 |
+| Kali cold-boot fixes in `build-rootfs.sh`, `kaos-droid-hal-init.sh` and `kaos-droid-hal-prepare.sh` (see [gaps](#kali-cold-boot-gaps)) | In Kali on the phone and working, except `kaos-procfs.conf`, which is not tested. Not in a published image | 2026-12-30 |
 | Kernel `fs/utimes.c`: `utimensat()` accepts `AT_EMPTY_PATH`, for Kali's cold boot | Flashed 2026-12-30. `kaos/scripts/kaos-utimes-test.c` passes and Kali's udev errors went from 592 to 0 | 2026-12-30 |
 | Kernel `lib/kobject_uevent.c`: uevent files accept a UUID after the action, as kernels since 4.13 do | Flashed 2026-12-30. `kaos/scripts/kaos-uevent-test.c` passes, Android works, and Kali's 90 s wait is gone | 2026-12-30 |
 | Recovery clean-up: the old NetHunter and Kaos Tools menus and the built-in debugging key are gone; the reset page says that all installed systems are deleted too; "Start Android next time" skips the start menu once (`init.kaos.rc` turns it back on) | Flashed 2026-12-30 and tested by the user: screen, buttons, warning and the skip work. The first pick of "Start Android next time" changed nothing and the second worked; cause unknown. A real factory reset is not tested. USB debugging can't be used in recovery, because it has no way to approve a computer | 2026-12-30 |

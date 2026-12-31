@@ -1,0 +1,6 @@
+[Unit]
+Description=Kaos: save the state of a direct start for later reading
+[Service]
+ExecStart=/bin/sh /usr/local/sbin/kaos-direct-diag.sh
+[Install]
+WantedBy=multi-user.target
