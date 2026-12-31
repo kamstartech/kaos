@@ -98,8 +98,10 @@ distro_manifest() {
     PROFILE_GFX="mesa"
 
     [ -f "$profile_dir/generic.sh" ] && . "$profile_dir/generic.sh"
-    [ -n "$DISTRO_NAME" ] && [ -f "$profile_dir/${DISTRO_NAME}.sh" ] && \
-        . "$profile_dir/${DISTRO_NAME}.sh"
+    # A copy such as kali-2 uses the profile of the system it was made from
+    local profile="$DISTRO_NAME"
+    [ -f "$profile_dir/$profile.sh" ] || profile="${DISTRO_NAME%-[0-9]*}"
+    [ -n "$profile" ] && [ -f "$profile_dir/$profile.sh" ] && . "$profile_dir/$profile.sh"
 
     # 2. distros.conf behavior keys override the profile file when declared
     #    (empty key = not declared = keep the profile/default value).

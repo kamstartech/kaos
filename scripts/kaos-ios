@@ -20,6 +20,8 @@ BATTERY="$IOS_DIR/tmp/battery.sock"
 SOUND="$IOS_DIR/tmp/audio.sock"
 VIBRATION="$IOS_DIR/haptic.sock"                # ikernel looks for this name beside its root folder
 BRIDGE="$SCRIPT_DIR/kaos-ios-bridge"
+WIFI="$SCRIPT_DIR/kaos-ios-wifi"                # only for a start from the start menu
+WIFI_DNS="/data/local/tmp/kaos-ios.dns"
 PID_FILE="/data/local/tmp/kaos-ios.pid"
 HELPERS="/data/local/tmp/kaos-ios.helpers"      # "<pid> <word its command line must contain>" per line
 LOCK="/data/local/tmp/kaos-ios.lock"
@@ -34,9 +36,13 @@ IOS_REFRESH="${KAOS_IOS_REFRESH:-60}"
 # From its own lowest speed (257 MHz) the graphics chip speeds up too late; 520 gave 14% more pictures a second
 IOS_GPU_MIN="${KAOS_IOS_GPU_MIN:-520000000}"
 GPU_MIN="/sys/class/kgsl/kgsl-3d0/devfreq/min_freq"
+DIRECT_WAIT=180                                 # seconds for the first picture before going back to Android
 GPU_MIN_SAVED="/data/local/tmp/kaos-ios.gpu-min"
 
 log() { dlog "$1"; }
+
+# Android's Java side; it is off when iOS was chosen in the start menu
+android_ui() { [ "$(getprop init.svc.zygote)" = running ]; }
 
 installed() {
     [ ! -e "$IOS_DIR/.installing" ] && [ -x "$IOS_DIR/ikernel" ] && [ -f "$IOS_DIR/root/sbin/launchd" ] && [ -f "$LIBS/libgpuhost.so" ]
@@ -95,6 +101,19 @@ route() { ip route get 1.1.1.1 2>/dev/null | head -1 | sed 's/ uid .*//'; }
 
 bytes() { for b in "$@"; do printf "\\$(printf %03o "$b")"; done; }
 
+# Android's name service answers iOS's lookups; the Java side normally gives it the DNS servers.
+# Runs as the system user (init.kaos.rc): for anyone else the service waits for the Java side.
+# The calls are createNetworkCache and setResolverConfiguration of IDnsResolver.aidl, for network 0 (no default network)
+name_servers() {
+    count=0; size=88; servers=""
+    for d in $(cat "$WIFI_DNS"); do
+        n=${#d}; count=$((count + 1)); size=$((size + 4 + ((n + 1) * 2 + 3) / 4 * 4)); servers="$servers s16 $d"
+    done
+    timeout 5 service call dnsresolver 8 i32 0 > /dev/null     # fails when it is there already
+    timeout 5 service call dnsresolver 3 i32 1 i32 $size i32 0 i32 1800 i32 25 i32 8 i32 8 i32 5000 i32 2 \
+        i32 $count $servers i32 0 s16 "" i32 0 i32 0 s16 "" i32 0 i32 0 i32 0 i32 0 i32 0 i32 0 | grep -q "Parcel([[:space:]]*00000000 "
+}
+
 # ikernel reads two files: network-v4 (address, mask, gateway, flags) and network-dns (one server per line)
 write_network() {
     r=$(route); dev=$(echo "$r" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
@@ -112,12 +131,14 @@ write_network() {
         done
         [ -n "$addr" ] && bytes $(echo "$addr" | tr . ' ') $mask $(echo "${gw:-0.0.0.0}" | tr . ' ') \
             $((index >> 16 & 255)) $((index >> 8 & 255)) $((index & 255)) $flags > "$IOS_DIR/network-v4.tmp"
-        dns=$(dumpsys connectivity | grep -E "InterfaceName: $dev " | grep -m1 DnsAddresses | sed 's/.*DnsAddresses: \[\([^]]*\)\].*/\1/' | tr ',' '\n' | tr -d ' /' | sed 's/%.*//' | grep .)
+        android_ui && dns=$(dumpsys connectivity | grep -E "InterfaceName: $dev " | grep -m1 DnsAddresses | sed 's/.*DnsAddresses: \[\([^]]*\)\].*/\1/' | tr ',' '\n' | tr -d ' /' | sed 's/%.*//' | grep .)
+        [ "$dev" = wlan0 ] && ! android_ui && dns=$(cat "$WIFI_DNS" 2>/dev/null)
         { echo "$dns" | grep -v : | head -4; echo "$dns" | grep : | head -4; } > "$IOS_DIR/network-dns.tmp"
     fi
     for f in network-dns network-v4; do
         chown shell:shell "$IOS_DIR/$f.tmp"; chmod 600 "$IOS_DIR/$f.tmp"; mv "$IOS_DIR/$f.tmp" "$IOS_DIR/$f"
     done
+    [ -s "$WIFI_DNS" ] && ! android_ui && start kaos-ios-dns
     log "iOS network: ${dev:-offline}"
 }
 
@@ -152,6 +173,12 @@ prepare() {
         [ -e "$t" ] || { cp "$f" "$t" && chown shell:shell "$t" && chmod 755 "$t" && new=1; } || return 1
     done
     [ $new = 0 ] || (cd "$IOS_DIR" && as_shell ./fwprep job -root root) || return 1
+    # iDroid turns iOS's locking off, and then the power button and auto-lock do nothing; beside Android that is right
+    [ -n "$KAOS_IOS_DIRECT" ] && lock=yes || lock=no
+    [ "$(cat "$IOS_DIR/lock-screen" 2>/dev/null || echo no)" = $lock ] && return 0
+    if (cd "$IOS_DIR" && as_shell ./fwprep job -root root -lockscreen $lock) > "$IOS_DIR/lock-screen.log" 2>&1; then echo $lock > "$IOS_DIR/lock-screen"
+    else log "Could not turn iOS's lock screen setting to $lock, see $IOS_DIR/lock-screen.log"; fi
+    return 0
 }
 
 ios_alive() { [ -f "$PID_FILE" ] && namespace_alive "$(cat "$PID_FILE")"; }
@@ -172,7 +199,7 @@ start_ios() {
     port_rule on || { log "ERROR: could not block iOS's pairing port, not starting."; cleanup; return 1; }
 
     log "Starting iOS: closing background apps to free memory..."
-    am kill-all
+    android_ui && am kill-all
     zram_on
     write_network
     write_time_zone
@@ -203,7 +230,7 @@ start_ios() {
         add_helper $! kaos-audio-bridge
     fi
     # Android's own switch for all vibration counts here too
-    [ "$(settings get system vibrate_on 2>/dev/null)" = 0 ] && vibration="" || vibration=$VIBRATION
+    android_ui && [ "$(settings get system vibrate_on 2>/dev/null)" = 0 ] && vibration="" || vibration=$VIBRATION
     # Before iOS, which waits up to 2 seconds for its first battery level
     setsid "$BRIDGE" "$PANEL" "$DEV_DISPLAY_SIZE" "$BATTERY" "$SOUND" $vibration > "$IOS_DIR/bridge.log" 2>&1 < /dev/null &
     add_helper $! kaos-ios-bridge
@@ -273,6 +300,57 @@ guard() {
     free_lock
 }
 
+# --- iOS chosen in the start menu: only Android's lower layer runs ---
+
+leave() {
+    log "Direct start: $1. ${2:-Restarting into Android}."
+    take_lock && { cleanup; free_lock; }
+    sync
+    if [ -n "$2" ]; then reboot -p; else reboot; fi
+    sleep 30
+    echo b > /proc/sysrq-trigger
+}
+
+reading() { cat "/sys/class/power_supply/battery/$1" 2>/dev/null || echo "$2"; }
+
+direct() {
+    [ "$(getprop kaos.start)" = ios ] && ! android_ui || { echo "ERROR: only for a start from the start menu."; return 1; }
+    export KAOS_IOS_VOLUME="$IOS_DIR/root/volume.sock"   # ikernel makes it
+    export KAOS_IOS_DIRECT=1                    # kaos-ios-bridge then handles the power button and the panel
+    rm -rf "$LOCK"; rm -f "$PID_FILE" "$HELPERS" "$WIFI_DNS"   # left over from before the restart
+    start kaos-rootd                            # normally waits for Android's Java side
+    ( "$BRIDGE" --power-held 3000 && leave "the power button was held" ) &
+    n=0
+    until service check SurfaceFlinger | grep -q ': found'; do
+        n=$((n + 1)); [ $n -gt 60 ] && { leave "Android's display service did not start"; return 1; }
+        sleep 1
+    done
+    take_lock || { leave "could not start iOS"; return 1; }
+    start_ios; r=$?; free_lock
+    [ $r = 0 ] || { leave "iOS did not start"; return 1; }
+    if [ -x "$WIFI" ]; then
+        setsid "$WIFI" "$WIFI_DNS" > "$IOS_DIR/wifi.log" 2>&1 < /dev/null &
+        add_helper $! kaos-ios-wifi
+    fi
+    # The boot animation is above iOS's picture until there is one
+    n=0
+    until grep -q "first picture" "$IOS_DIR/bridge.log" && [ "$(getprop sys.kaos.display_shown)" = 1 ]; do
+        n=$((n + 1)); [ $n -gt $DIRECT_WAIT ] && { leave "no picture from iOS after $DIRECT_WAIT s"; return 1; }
+        ios_alive || { leave "iOS ended before its first picture"; return 1; }
+        [ "$(getprop sys.kaos.display_shown)" = 1 ] || /system/bin/kaos-display-ctl show > /dev/null
+        sleep 1
+    done
+    log "Direct start: iOS is on the screen after $n s"
+    setprop service.bootanim.exit 1; sleep 2; stop bootanim
+    while ios_alive; do
+        sleep 5
+        # Android's Java side normally does this
+        [ "$(reading temp 0)" -ge 550 ] && { leave "the battery is too hot" "Turning the phone off"; return 1; }
+        [ "$(reading capacity 100)" -le 1 ] && [ "$(reading status Unknown)" != Charging ] && { leave "the battery is empty" "Turning the phone off"; return 1; }
+    done
+    leave "iOS ended"
+}
+
 install_running() { grep -qa kaos-ios-install "/proc/$(cat /data/local/tmp/kaos-ios-install.pid 2>/dev/null)/cmdline" 2>/dev/null; }
 
 # Deletes iOS with its engine and everything saved in it
@@ -304,5 +382,7 @@ case "$1" in
         else echo "Inactive"; fi ;;
     version) installed && version || { echo "Not installed"; exit 1; } ;;
     guard) guard "$2" ;;
+    direct) direct ;;
+    name-servers) name_servers ;;
     *) echo "Usage: kaos-service --distro ios {start|stop|restart|status|reap|version|install|remove|tidy}"; exit 1 ;;
 esac

@@ -47,6 +47,23 @@ LOCAL_SRC_FILES         := kaos-ios-bridge.c
 LOCAL_CFLAGS            := -Wall -Werror
 include $(BUILD_EXECUTABLE)
 
+# kaos-ios-wifi — Wi-Fi for iOS when Android's Java side is off.
+include $(CLEAR_VARS)
+LOCAL_MODULE            := kaos-ios-wifi
+LOCAL_MODULE_TAGS       := optional
+LOCAL_SRC_FILES         := kaos-ios-wifi.c
+LOCAL_CFLAGS            := -Wall -Werror
+include $(BUILD_EXECUTABLE)
+
+# kaos-ios-services — lets Android's sound service start when its Java side is off.
+include $(CLEAR_VARS)
+LOCAL_MODULE            := kaos-ios-services
+LOCAL_MODULE_TAGS       := optional
+LOCAL_SRC_FILES         := kaos-ios-services.c
+LOCAL_SHARED_LIBRARIES  := libbinder_ndk liblog
+LOCAL_CFLAGS            := -Wall -Werror
+include $(BUILD_EXECUTABLE)
+
 # kaos-display-ctl — CLI to send show/hide/quit to kaos-display-bridge.
 include $(CLEAR_VARS)
 LOCAL_MODULE            := kaos-display-ctl

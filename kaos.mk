@@ -65,6 +65,8 @@ PRODUCT_PACKAGES += \
     kaos-display-bridge \
     kaos-audio-bridge \
     kaos-ios-bridge \
+    kaos-ios-wifi \
+    kaos-ios-services \
     kaos-files \
     kaos-display-ctl
 

@@ -23,9 +23,19 @@ on post-fs-data
     # init needs the seclabel to run a shell, and only understands double quotes.
     exec u:r:init:s0 root root -- /system/bin/sh -c "[ -f /data/.stowaway/distros.conf ] || { cp /system/etc/distros.conf /data/.stowaway/distros.conf && chown root:root /data/.stowaway/distros.conf && chmod 0644 /data/.stowaway/distros.conf; }"
 
+    # The start menu passes "iOS" in the environment, which is gone at the next start; SELinux needs the runcon
+    exec u:r:init:s0 root root -- /system/bin/sh -c "env | grep -qx KAOS_START=ios && runcon u:r:su:s0 setprop kaos.start ios"
+
     # HybridOS cold-boot ROM selector is handled by the trampoline init
     # wrapper which intercepts second_stage and shows a DRM-based menu.
     # Enable: touch /mnt/vendor/persist/trampoline_primary
+
+# iOS without Android's Java side; "stop" also keeps "class_start main" from starting it
+on zygote-start && property:kaos.start=ios
+    stop zygote
+    stop zygote_secondary
+    start kaos-ios-services
+    start kaos-ios-direct
 
 on boot
     write /proc/sys/net/ipv4/ip_forward 1
@@ -48,6 +58,29 @@ service kaos-initializer /system/bin/sh -c "sleep 5; /system/bin/kaos-starter au
     user shell
     group shell
     seclabel u:r:init:s0
+    oneshot
+    disabled
+
+# iOS on its own: starts it, shows it, and restarts the phone when it ends
+service kaos-ios-direct /system/bin/sh /system/bin/kaos-ios direct
+    user root
+    group root
+    seclabel u:r:init:s0
+    oneshot
+    disabled
+
+# Answers for the Java services that Android's sound service waits for
+service kaos-ios-services /system/bin/kaos-ios-services
+    user root
+    group root
+    seclabel u:r:su:s0
+    disabled
+
+# Gives Android's name service the DNS servers while iOS runs on its own
+service kaos-ios-dns /system/bin/sh /system/bin/kaos-ios name-servers
+    user system
+    group system
+    seclabel u:r:su:s0
     oneshot
     disabled
 

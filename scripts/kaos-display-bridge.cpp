@@ -76,6 +76,7 @@
 #include <cstdint>
 #include <unistd.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <glob.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -137,6 +138,9 @@ using android::String8;
 
 static const uint8_t CMD_SHOW = 0x01;
 static const uint8_t CMD_HIDE = 0x02;
+static const uint8_t CMD_SCREEN_ON = 0x03;
+static const uint8_t CMD_SCREEN_OFF = 0x04;
+static const uint8_t CMD_SCREEN_LEVEL = 0x05; // and 16 bits, 65535 is full; only on CTL_SOCKET_PATH
 static const uint8_t CMD_QUIT = 0xFF;
 
 static volatile sig_atomic_t g_running = 1;
@@ -514,6 +518,27 @@ struct TouchForwarder {
     }
 };
 
+#define BACKLIGHT_DIR "/sys/class/backlight/panel0-backlight/"
+
+static int read_number(const char *path) {
+    char text[16] = {0};
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    return n > 0 ? atoi(text) : -1;
+}
+
+static int read_backlight() { return read_number(BACKLIGHT_DIR "brightness"); }
+
+static void write_backlight(int level) {
+    char text[16];
+    int n = snprintf(text, sizeof(text), "%d", level);
+    int fd = open(BACKLIGHT_DIR "brightness", O_WRONLY | O_CLOEXEC);
+    if (fd < 0 || write(fd, text, n) != n) LOGE("Cannot set the backlight: %s", strerror(errno));
+    if (fd >= 0) close(fd);
+}
+
 static int make_listen_socket(const char *path) {
     unlink(path);
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -690,6 +715,12 @@ int main() {
 
     TouchForwarder touch;
     bool visible = false;
+    bool screen_off = false;
+    char start[PROPERTY_VALUE_MAX];
+    property_get("kaos.start", start, "");
+    const bool started_alone = strcmp(start, "ios") == 0;
+    int backlight = 0;
+    const int backlight_max = read_number(BACKLIGHT_DIR "max_brightness");
     double last_frame_ms = 0.0;
     // Define the PhoneWindowManager routing flag up front so the property
     // is always present (default: not shown).
@@ -731,6 +762,16 @@ int main() {
                     LOGI("Surface HIDDEN");
                 }
                 break;
+            case CMD_SCREEN_ON:
+            case CMD_SCREEN_OFF:
+                // Only without Android's Java side, which otherwise owns the panel
+                if (!started_alone || screen_off == (cmd == CMD_SCREEN_OFF)) break;
+                screen_off = cmd == CMD_SCREEN_OFF;
+                if (screen_off && !backlight) backlight = read_backlight();
+                SurfaceComposerClient::setDisplayPowerMode(display_token, screen_off ? 0 : 2 /* OFF : ON */);
+                if (!screen_off && backlight > 0) write_backlight(backlight);
+                LOGI("Panel %s, backlight %d", screen_off ? "off" : "on", read_backlight());
+                break;
             case CMD_QUIT:
                 LOGI("QUIT received, shutting down");
                 g_running = 0;
@@ -768,9 +809,16 @@ int main() {
         }
 
         if (fds[ctl_idx].revents & POLLIN) {
-            uint8_t cmd;
-            ssize_t n = recv(ctl_fd, &cmd, 1, 0);
-            if (n > 0) handle_link_cmd(cmd);
+            uint8_t msg[3];
+            ssize_t n = recv(ctl_fd, msg, sizeof(msg), 0);
+            if (n == 3 && msg[0] == CMD_SCREEN_LEVEL) {
+                if (started_alone && backlight_max > 0) {
+                    backlight = (msg[1] | msg[2] << 8) * backlight_max / 65535;
+                    // The lowest step Android uses; 0 would be a black screen
+                    if (backlight < backlight_max / 255) backlight = backlight_max / 255;
+                    if (!screen_off) write_backlight(backlight);
+                }
+            } else if (n > 0) handle_link_cmd(msg[0]);
         }
 
         if (fds[link_listen_idx].revents & POLLIN) {
@@ -862,7 +910,8 @@ int main() {
                     size_t px_size = (size_t)hdr.stride * hdr.height;
                     void *px = mmap(nullptr, px_size, PROT_READ, MAP_SHARED, frame_fd, 0);
                     if (px != MAP_FAILED) {
-                        if (visible && renderer_ready) {
+                        // Nothing takes pictures while the panel is off, so drawing could block
+                        if (visible && renderer_ready && !screen_off) {
                             renderer.draw_frame((const uint8_t *)px, hdr.width, hdr.height, display_width, display_height);
                             eglSwapBuffers(egl_display, egl_surface);
                             if (timing) {

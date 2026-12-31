@@ -2,9 +2,10 @@
  *
  *   kaos-ios-bridge PANEL_SOCKET [WIDTHxHEIGHT [BATTERY_SOCKET [SOUND_SOCKET [VIBRATION_SOCKET]]]]
  *                                                 pictures, sound and vibration one way, touches and the battery level the other
+ *   KAOS_IOS_DIRECT=1 (iOS without Android's Java side) adds the buttons, the panel, brightness and volume
  *   kaos-ios-bridge --run PROGRAM [ARGS...]       runs a program as Android's shell user
  *
- * iDroid side: 16-byte headers from ikernel ('IDFB' width height number, then RGBA; 'IDPW' on)
+ * iDroid side: 16-byte headers from ikernel ('IDFB' width height number, then RGBA; 'IDPW' on _ brightness)
  * and 20-byte records to it ('IDTC' finger phase x y; 'IDKY' page usage down).
  * Battery: 40-byte 'IDBT' records on ikernel's battery socket, see send_battery().
  * Sound: a 16-byte 'IDAU' header (rate, channels, bits), then samples; passed on to kaos-audio-bridge.cpp.
@@ -29,6 +30,8 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
+#include <sys/ioctl.h>
+#include <linux/input.h>
 #include <unistd.h>
 
 #define LOG(fmt, ...) fprintf(stderr, "kaos-ios-bridge: " fmt "\n", ##__VA_ARGS__)
@@ -41,6 +44,14 @@
 #define RESEND_MS 500
 #define ACK_LIMIT_MS 2000
 #define KEY_PRESS_MS 80
+#define SHORT_PRESS_MS 1000   /* longer is on its way to --power-held */
+#ifndef SCREEN_SOCKET
+#define SCREEN_SOCKET "/dev/socket/kaos_display_ctl.sock"
+#endif
+#define SCREEN_ON 0x03
+#define SCREEN_OFF 0x04
+#define SCREEN_LEVEL 0x05     /* and 16 bits: 0 dark, 65535 full */
+#define BUTTON_DEVICES 4
 #define FINGERS 10 /* the display bridge numbers fingers 0 to 9, and its wake-up tap 10 */
 #define BLACK 3
 #define BATTERY_CHECK_MS 5000
@@ -58,6 +69,9 @@
 #define BUZZ_BLOCKS 10 /* longer than this isn't a tap */
 #define BUZZ_MS 1000
 #define VIBRATION_GAP_MS 100
+#ifndef INPUT_DIR
+#define INPUT_DIR "/dev/input/"
+#endif
 #ifndef POWER_DIR
 #define POWER_DIR "/sys/class/power_supply/"
 #endif
@@ -166,6 +180,48 @@ static void side_button(bool down) {
     key_up_at = down && panel >= 0 ? now_ms() + KEY_PRESS_MS : 0;
 }
 
+/* --- Started from the start menu: the phone's power button and panel, which Android's Java side normally handles --- */
+static int buttons[BUTTON_DEVICES] = {-1, -1, -1, -1};
+static bool direct;
+static bool lit = true;          /* what the panel was last told */
+static uint32_t slider, slider_told; /* iOS's brightness: 1 to 65537, 0 when it has not said */
+static _Atomic float volume = 1;
+
+static void read_buttons(int i) {
+    static int64_t pressed;
+    struct input_event e;
+    ssize_t n;
+    while ((n = read(buttons[i], &e, sizeof e)) == sizeof e) {
+        if (e.type != EV_KEY || e.value > 1) continue;
+        if (e.code == KEY_VOLUMEUP || e.code == KEY_VOLUMEDOWN)
+            tell_ios((uint32_t[5]){TAG('I', 'D', 'K', 'Y'), 0x0C, e.code == KEY_VOLUMEUP ? 0xE9 : 0xEA, e.value, 0});
+        if (e.code != KEY_POWER) continue;
+        bool tap = false;
+        if (e.value) { pressed = panel_on ? now_ms() : 0; tap = !panel_on; }
+        else if (pressed) { tap = now_ms() - pressed < SHORT_PRESS_MS; pressed = 0; }
+        if (tap && !key_up_at) side_button(true);
+    }
+    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) { LOG("buttons %d gone", i); close(buttons[i]); buttons[i] = -1; }
+}
+
+static bool tell_panel(const uint8_t *command, size_t size) {
+    struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = SCREEN_SOCKET};
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    bool ok = fd >= 0 && sendto(fd, command, size, 0, (struct sockaddr *)&a, sizeof a) == (ssize_t)size;
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+static void light_panel(void) {
+    if (slider != slider_told) {
+        /* The eye sees half the light as much more than half, so the slider is squared */
+        uint64_t s = slider - 1;
+        uint32_t level = s >= 65536 ? 65535 : s * s / 65536;
+        if (tell_panel((uint8_t[3]){SCREEN_LEVEL, level & 255, level >> 8}, 3)) slider_told = slider;
+    }
+    if (lit != panel_on && tell_panel((uint8_t[1]){panel_on ? SCREEN_ON : SCREEN_OFF}, 1)) lit = panel_on;
+}
+
 static void send_touch(uint32_t finger, uint32_t phase, int32_t x, int32_t y) {
     float fx = (float)x / (screen_w - 1), fy = (float)y / (screen_h - 1);
     fx = fx < 0 ? 0 : fx > 1 ? 1 : fx;
@@ -222,6 +278,7 @@ static void handle_header(void) {
     }
     header_got = 0;
     if (h[0] == TAG('I', 'D', 'P', 'W')) {
+        if (h[3]) slider = h[3];
         if (panel_on != (h[1] != 0)) { panel_on = h[1] != 0; dirty = true; LOG("iOS screen %s", panel_on ? "on" : "off"); }
     } else if ((h[0] & 0xff) != 'I') drop_panel("unknown message");
 }
@@ -334,6 +391,8 @@ static void play_sound(int fd, uint32_t bits) {
             memcpy(&f, in + i * 4, 4);
             out[i] = f >= 1 ? 32767 : f <= -1 ? -32767 : f == f ? (int16_t)(f * 32767) : 0;
         }
+        float gain = volume;
+        if (gain < 1) for (size_t i = 0; i < samples; i++) out[i] = (int16_t)(out[i] * gain);
         size_t used = samples / 2 * frame;
         memmove(in, in + used, have - used);
         have -= used;
@@ -355,6 +414,19 @@ static void *sound_thread(void *path) {
             if (known) play_sound(fd, h[3]);
             LOG("sound link closed");
         }
+        if (fd >= 0) close(fd);
+        usleep(RESEND_MS * 1000);
+    }
+    return NULL;
+}
+
+/* iOS leaves its volume to us: 'IDVL' or 'IDVR' (the last one again) and a level from 0 to 1 */
+static void *volume_thread(void *path) {
+    for (;;) {
+        struct { uint32_t tag; float level; } r;
+        int fd = connect_to(path, 0);
+        while (fd >= 0 && recv(fd, &r, sizeof r, MSG_WAITALL) == (ssize_t)sizeof r)
+            if ((r.tag == TAG('I', 'D', 'V', 'L') || r.tag == TAG('I', 'D', 'V', 'R')) && r.level >= 0 && r.level <= 1) volume = r.level * r.level;
         if (fd >= 0) close(fd);
         usleep(RESEND_MS * 1000);
     }
@@ -454,7 +526,44 @@ static int listen_for_touches(void) {
     return fd;
 }
 
+static bool power_held(int fd, int hold_ms) {
+    int64_t down = 0;
+    for (;;) {
+        int left = down ? (int)(down + hold_ms - now_ms()) : -1;
+        if (down && left <= 0) return true;
+        struct pollfd p = {fd, POLLIN, 0};
+        int n = poll(&p, 1, left);
+        if (n == 0 || (n < 0 && errno == EINTR)) continue;
+        struct input_event e;
+        if (n < 0 || read(fd, &e, sizeof e) != sizeof e) return false;
+        if (e.type == EV_KEY && e.code == KEY_POWER) down = e.value ? (down ? down : now_ms()) : 0;
+    }
+}
+
+static bool has_key(const uint8_t *keys, int key) { return keys[key / 8] >> (key % 8) & 1; }
+
+/* The next device from *i on with a power button, or with volume = true also one with only volume keys */
+static int open_buttons(int *i, bool volume_too, int flags) {
+    int fd = -1;
+    for (; *i < 32 && fd < 0; ++*i) {
+        char path[32];
+        uint8_t keys[KEY_MAX / 8 + 1] = {0};
+        snprintf(path, sizeof path, INPUT_DIR "event%d", *i);
+        if ((fd = open(path, O_RDONLY | O_CLOEXEC | flags)) < 0) continue;
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0 || !(has_key(keys, KEY_POWER) || (volume_too && (has_key(keys, KEY_VOLUMEUP) || has_key(keys, KEY_VOLUMEDOWN))))) { close(fd); fd = -1; }
+    }
+    return fd;
+}
+
+/* Returns once the power button was held this long */
+static int wait_power_held(int hold_ms) {
+    int i = 0, fd = open_buttons(&i, false, 0);
+    if (fd < 0) { LOG("no power button found"); return 1; }
+    return power_held(fd, hold_ms) ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--power-held")) return wait_power_held(atoi(argv[2]));
     if (argc > 2 && !strcmp(argv[1], "--run")) {
         /* Started from the root bridge SIGCHLD is ignored, and iOS's launchd aborts when it can't collect its children */
         for (int i = 1; i < NSIG; i++) signal(i, SIG_DFL);
@@ -464,15 +573,18 @@ int main(int argc, char **argv) {
         LOG("cannot run %s: %s", argv[2], strerror(errno));
         return 127;
     }
-    if (argc < 2 || argv[1][0] == '-') { fprintf(stderr, "usage: %s PANEL_SOCKET [WIDTHxHEIGHT [BATTERY_SOCKET [SOUND_SOCKET [VIBRATION_SOCKET]]]] | --run PROGRAM [ARGS...]\n", argv[0]); return 2; }
+    if (argc < 2 || argv[1][0] == '-') { fprintf(stderr, "usage: %s PANEL_SOCKET [WIDTHxHEIGHT [BATTERY_SOCKET [SOUND_SOCKET [VIBRATION_SOCKET]]]] | --power-held MS | --run PROGRAM [ARGS...]\n", argv[0]); return 2; }
     if (argc > 2 && (sscanf(argv[2], "%dx%d", &screen_w, &screen_h) != 2 || screen_w < 2 || screen_h < 2)) { LOG("bad screen size %s", argv[2]); return 2; }
     signal(SIGPIPE, SIG_IGN);
     listener = listen_for_touches();
     open_readings();
     open_motor();
+    direct = getenv("KAOS_IOS_DIRECT") != NULL;
+    for (int n = 0, i = 0; direct && n < BUTTON_DEVICES && (buttons[n] = open_buttons(&i, true, O_NONBLOCK)) >= 0; n++) {}
     become_shell();
     size_buffers(screen_w, screen_h);
     if (argc > 4) start_thread(sound_thread, argv[4]);
+    if (direct && getenv("KAOS_IOS_VOLUME")) start_thread(volume_thread, getenv("KAOS_IOS_VOLUME"));
     if (argc > 5) {
         int fd = motor_time >= 0 && motor_start >= 0 ? listen_for_vibration(argv[5]) : -1;
         if (fd >= 0) start_thread(vibration_thread, (void *)(intptr_t)fd);
@@ -493,9 +605,12 @@ int main(int argc, char **argv) {
         if (inflight >= 0 && now - last_send > ACK_LIMIT_MS) drop_display();
         if (key_up_at && now >= key_up_at) side_button(false);
         present();
+        if (direct) light_panel();
 
-        struct pollfd p[5] = {{panel, POLLIN, 0}, {display, POLLIN, 0}, {listener, POLLIN, 0}, {toucher, POLLIN, 0}, {battery, POLLIN, 0}};
-        if (poll(p, 5, key_up_at ? 20 : 250) <= 0) continue;
+        struct pollfd p[5 + BUTTON_DEVICES] = {{panel, POLLIN, 0}, {display, POLLIN, 0}, {listener, POLLIN, 0}, {toucher, POLLIN, 0}, {battery, POLLIN, 0}};
+        for (int i = 0; i < BUTTON_DEVICES; i++) p[5 + i] = (struct pollfd){buttons[i], POLLIN, 0};
+        if (poll(p, 5 + BUTTON_DEVICES, key_up_at ? 20 : 250) <= 0) continue;
+        for (int i = 0; i < BUTTON_DEVICES; i++) if (p[5 + i].revents) read_buttons(i);
         if (p[4].revents) drop_battery(); /* ikernel never writes here, so this is the end of the link */
         if (p[3].revents) read_touches();
         if (p[2].revents & POLLIN) {
