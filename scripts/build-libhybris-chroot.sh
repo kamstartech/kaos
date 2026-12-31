@@ -85,6 +85,9 @@ export CFLAGS="${CFLAGS:+$CFLAGS }-include /usr/src/android-headers/kaos-gcc-com
 export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-include /usr/src/android-headers/kaos-gcc-compat.h -DHYBRIS_BUILD"
 
 BUILD_DIR=/usr/src/libhybris-build
+# The Wayland headers are generated here, but libhybris looks for them in its source folder, where only an old build leaves them
+rm -f /usr/src/libhybris/hybris/platforms/common/wayland-android-*-protocol.h /usr/src/libhybris/hybris/platforms/common/wayland-android-protocol.c
+export CXXFLAGS="$CXXFLAGS -I$BUILD_DIR/platforms/common"
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 /usr/src/libhybris/hybris/configure \
