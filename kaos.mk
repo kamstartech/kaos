@@ -65,6 +65,7 @@ PRODUCT_PACKAGES += \
     kaos-display-bridge \
     kaos-audio-bridge \
     kaos-ios-bridge \
+    kaos-files \
     kaos-display-ctl
 
 # LibHybris compat layers (external/libhybris/compat/*/Android.mk). All six

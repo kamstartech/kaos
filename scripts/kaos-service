@@ -72,6 +72,7 @@ NOTIFY_PIPE="/dev/socket/kaos_notify"
 BESIDE_GID="${PROFILE_BESIDE_GID:-100000}"
 BRIGHTNESS_PIPE="/dev/socket/kaos_brightness"
 AUDIO_BRIDGE_PID_FILE="/data/local/tmp/audio-bridge.pid"
+FILES_PID_FILE="/data/local/tmp/kaos-files.pid"
 BESIDE_TOP="/data/.stowaway/.beside/$DISTRO_NAME"
 beside_layer_ready() {
     [ "$PROFILE_BESIDE" = "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && [ -x "$BESIDE_TOP/layer/usr/libexec/kaos/beside-setup" ]
@@ -94,12 +95,44 @@ hybris_gfx_ready() {
 }
 
 # === Mount Operations (from nh-mounts) ===
+# Shows Android's shared storage as an SD card, only if the user turned it on (share_sdcard=true in distros.conf)
+share_sdcard() {
+    local src=/mnt/user/0/emulated/0 at="$CHROOT/mnt/android-files" user ids n=0
+    unset KAOS_CARD
+    [ "$(distro_get "$DISTRO_NAME" share_sdcard)" = "true" ] || return 0
+    if [ ! -d "$src/Android" ]; then
+        log "WARNING: Android's files are locked, not sharing them. Unlock the phone, then start ${DISTRO_NAME} again"
+        return 0
+    fi
+    for user in defaultuser phablet; do
+        ids=$(cat "$CHROOT/etc/passwd" "$CHROOT/var/lib/extrausers/passwd" 2>/dev/null | awk -F: -v u="$user" '$1 == u {print $3, $4; exit}')
+        [ -n "$ids" ] && break
+    done
+    [ -n "$ids" ] || { log "WARNING: no user found in ${DISTRO_NAME}, not sharing Android's files"; return 0; }
+    mkdir -p "$at"
+    runcon u:r:su:s0 /system/bin/kaos-files "$src" "$at" $ids < /dev/null > "$CHROOT/var/log/kaos-files.log" 2>&1 &
+    echo $! > "$FILES_PID_FILE"
+    while ! grep -qs " $at " /proc/mounts; do
+        n=$((n + 1))
+        [ $n -gt 30 ] && { log "WARNING: could not share Android's files, see kaos-files.log"; return 0; }
+        sleep 0.1
+    done
+    # ns-entry.sh moves it there once /run exists
+    case "$user" in
+        phablet) export KAOS_CARD=/media/phablet/Android ;;
+        *)       export KAOS_CARD=/run/media/defaultuser/Android ;;
+    esac
+    # Sailfish's Gallery and its app permissions expect Android's files here
+    [ -e "$CHROOT/etc/sailfish-release" ] && [ -d "$CHROOT/home/$user" ] && export KAOS_CARD="/home/$user/android_storage"
+    log "Android's files shared at $KAOS_CARD"
+}
+
 do_mounts() {
     log "Starting mount operations..."
 
     # 0. Nuclear Cleanup: Forcibly unmount everything to ensure a clean state
     # We use -l (lazy) to handle busy filesystems safely
-    for m in system_root mnt/vendor/persist mnt/android-dev-socket mnt/android-dev-snd mnt/android-dev-properties vendor/bt_firmware vendor/dsp vendor/firmware_mnt \
+    for m in system_root mnt/vendor/persist mnt/android-dev-socket mnt/android-dev-snd mnt/android-dev-properties mnt/android-files vendor/bt_firmware vendor/dsp vendor/firmware_mnt \
              system vendor sdcard dev/dri dev/pts dev proc ""; do
         umount -l "$CHROOT/$m" 2>/dev/null
     done
@@ -146,12 +179,14 @@ do_mounts() {
     runcon u:r:su:s0 mkdir -p /dev/socket
     runcon u:r:su:s0 chmod 777 /dev/socket
     
-    for m in system vendor sdcard dev/dri dev/socket; do
+    for m in system vendor dev/dri dev/socket; do
         [ ! -d "$CHROOT/$m" ] && mkdir -p "$CHROOT/$m"
         if ! grep -qs "$CHROOT/$m " /proc/mounts; then
             runcon u:r:su:s0 mount -o bind "/$m" "$CHROOT/$m" 2>/dev/null
         fi
     done
+
+    share_sdcard
 
     # Second bind of the same /dev/socket, at a path outside both /dev and
     # /run -- ns-entry.sh remounts both of those fresh (private tmpfs) once
@@ -1653,6 +1688,12 @@ mount -t tmpfs tmpfs /dev/shm -o mode=1777,nosuid,nodev 2>/dev/null
 mount -t tmpfs tmpfs /run -o mode=0755,nosuid,nodev 2>/dev/null
 mount -t tmpfs tmpfs /tmp -o mode=1777,nosuid,nodev 2>/dev/null
 
+# Android's files, shown where this system puts memory cards
+if [ -n "$KAOS_CARD" ]; then
+    mkdir -p "$KAOS_CARD"
+    mount --bind /mnt/android-files "$KAOS_CARD" && umount -l /mnt/android-files || log "WARNING: could not show Android's files at $KAOS_CARD"
+fi
+
 # --- Phase 1c: Virtual touchscreen device for libinput ---
 # Android-side kaos-touch-input creates a uinput touchscreen on the host
 # (/dev/input/eventN). It appears in this namespace's sysfs, but with
@@ -2118,6 +2159,7 @@ kill_helper() {
 
 stop_helpers() {
     kill_helper "$INPUT_PID_FILE" kaos-touch-input
+    kill_helper "$FILES_PID_FILE" kaos-files -TERM
     if [ -f "$BRIGHTNESS_PID_FILE" ]; then
         kill_helper "$BRIGHTNESS_PID_FILE" kaos-service
         rm -f "$BRIGHTNESS_PIPE" "$NOTIFY_PIPE"

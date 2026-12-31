@@ -30,6 +30,15 @@ LOCAL_SHARED_LIBRARIES  := libaaudio liblog
 LOCAL_CFLAGS            := -Wall -Werror
 include $(BUILD_EXECUTABLE)
 
+# kaos-files — shows Android's shared storage inside a distro as an SD card.
+include $(CLEAR_VARS)
+LOCAL_MODULE            := kaos-files
+LOCAL_MODULE_TAGS       := optional
+LOCAL_SRC_FILES         := kaos-files.c
+LOCAL_STATIC_LIBRARIES  := libfuse
+LOCAL_CFLAGS            := -Wall -Werror -D_FILE_OFFSET_BITS=64 -DFUSE_USE_VERSION=317
+include $(BUILD_EXECUTABLE)
+
 # kaos-ios-bridge — joins iOS's screen and touch to kaos-display-bridge.
 include $(CLEAR_VARS)
 LOCAL_MODULE            := kaos-ios-bridge

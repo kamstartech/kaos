@@ -81,6 +81,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 - Terminals and SSH sessions print a harmless "linker cannot have DT_NEEDED" warning.
 - System updates find nothing, because UBports has no `perseus` image. OpenStore opens and lists apps; installing one is untested.
 - SSH needs a key: `ssh -p 2222 phablet@localhost` after `adb forward tcp:2222 tcp:22`.
+- With Android's files shared, its media list doesn't pick up the photos (2026-12-31), so its Gallery is not expected to show them. The file app looks in that folder.
 
 ### Ubuntu Touch cold-boot gaps
 
@@ -108,7 +109,9 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 
 | Change | State | As of |
 |---|---|---|
-| `PhoshApp`: "restart into" asks Android's power service instead of the root shell, whose label may not restart the phone, so the button did nothing. The permission list `privapp-permissions-kaos.xml` must be installed with it, or Android may not start | Source only, needs an app build. The same request sent with `svc power reboot hybridos,sailfish` started SailfishOS | 2026-12-31 |
+| Sharing Android's files with a system beside Android: `kaos-files`, `kaos-service`, `PhoshApp`. Off by default; each Linux system has a switch in the app, `share_sdcard=true` in `distros.conf`. The system can also change and delete the files; other apps' private data stays hidden, and Android's apps are told about changes. They appear in `/run/media/defaultuser/Android`, in `/media/phablet/Android` on Ubuntu Touch, and in `~/android_storage` on SailfishOS, where its Gallery looks. Wiping SailfishOS's home folder from inside would delete Android's files too | `kaos-files` and `kaos-service` pushed to the phone's `/system`, not in a ROM build. Saving, reading and deleting tested in Kali, SailfishOS, Ubuntu Touch and Debian; the user saw the photos in SailfishOS's Gallery. The switch is in the installed app but not tried: sharing was turned on in `distros.conf`. iOS not tested | 2026-12-31 |
+| `PhoshApp`: a system set to replace Android says "Restart into" instead of "Open" | In the installed app, not yet looked at | 2026-12-31 |
+| `PhoshApp`: "restart into" asks Android's power service instead of the root shell, whose label may not restart the phone, so the button did nothing. The permission list `privapp-permissions-kaos.xml` must be installed with it, or Android may not start | App and permission list installed on the phone, not in a ROM build. The same request sent with `svc power reboot hybridos,sailfish` started SailfishOS | 2026-12-31 |
 | `build-rootfs.sh`: Debian 13; repairs an ARM emulator that fails in containers and names the image's platform; on an ARM machine it skips the emulator | The Kali build of 2026-12-31 ran with the first repairs. Debian 13 and ARM machines: not tried | 2026-12-31 |
 | Ubuntu Touch cold boot: `scripts/ubuntu-touch/direct/` | In a test copy on the phone. Not in the app or a published image | 2026-12-31 |
 | Settings every system needs live once, in `hybris/droid-configs/sparse`, listed in `hybris/droid-configs/shared-files`; `build-rootfs.sh` and `ubuntu-touch/direct/` read the list. Kali and Debian gain the Bluetooth firmware mount, `ApiLevel = 35` and the SIM slots | Ubuntu Touch's test copy started with them. Kali and Debian: dry run only, needs an image build | 2026-12-31 |
