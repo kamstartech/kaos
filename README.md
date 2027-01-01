@@ -14,6 +14,7 @@ Runs Linux distros alongside or instead of Android. Developed on the Xiaomi Mi M
 | `scripts/` | Runtime scripts, native helpers and distro build scripts |
 | `scripts/distro-profiles/` | Per-distro behaviour (`PROFILE_*`) |
 | `scripts/distros.conf` | Template for the distro registry |
+| `patches/` | Changes to Android source folders that have no repo of ours |
 | `apps/phosh-app/` | Kaos Manager Android app (separate git repo) |
 | `kaos-term/` | Terminal app (separate git repo) |
 | `init.kaos.rc`, `kaos.mk` | Android services and build wiring |

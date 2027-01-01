@@ -51,8 +51,8 @@ What each system can do as the whole phone, next to Android. Put together 2027-0
 | SMS | ✅ | ❓ | ❓ | ❌ | ❌ | – | – |
 | Mobile data | ✅ | 🟡 on an older version | ❓ | ❌ | ❌ | – | – |
 | Bluetooth | ✅ | 🟡 slow start | 🟡 sees devices | ❓ | ❓ | – | – |
-| Camera | ✅ | ❌ | ❌ | ❌ | ❓ | – | – |
-| Video playback | ✅ | ❌ | ❓ | ❓ | 🟡 YouTube opened, with sound | – | – |
+| Camera | ✅ | ✅ photos and 4K video | ❌ | ❌ | ❓ | – | – |
+| Video playback | ✅ | 🟡 YouTube works | ❓ | ❓ | 🟡 YouTube opened, with sound | – | – |
 | Auto-rotate | ✅ | ✅ | ❌ | ❓ | ❓ | – | – |
 | GPS | ✅ | ❓ | ❓ | ❓ | ❓ | – | – |
 | Fingerprint | ✅ | ❌ | ❓ | ❓ | ❓ | – | – |
@@ -61,7 +61,8 @@ What each system can do as the whole phone, next to Android. Put together 2027-0
 
 Both tables: ✅ works, 🟡 partly, ❌ doesn't work or isn't set up, ❓ not tested or not noted, – doesn't start directly, so nothing to compare.
 
-- Most SailfishOS results are from June and July 2026, on an older version ([feature table](exec-plans/tech-debt-tracker.md#sailfishos-feature-status-at-a-glance)). Calls and mobile data are not retested on 5.1, where three modem services keep restarting.
+- The SailfishOS camera works since 2027-01-01 on the test phone: photos back and front, and a 4K recording at 30 frames per second. Zoom and flash are not confirmed. The fixes are not in the package yet, so an image downloaded from the app still has the broken camera (TRD-038).
+- Most other SailfishOS results are from June and July 2026, on an older version ([feature table](exec-plans/tech-debt-tracker.md#sailfishos-feature-status-at-a-glance)). Calls and mobile data are not retested on 5.1, where three modem services keep restarting.
 - Debian needs Debian 13 first ([plan](exec-plans/active/debian-direct-start.md)); Arch needs its own screen driver for direct starts ([plan](exec-plans/active/arch-linux.md)).
 
 ### Kali overlay gaps
@@ -84,7 +85,7 @@ Open:
 
 - `systemd-hostnamed`, `localed`, `timesyncd`, `userdbd` and `power-profiles-daemon` failed with `226/NAMESPACE`, because kernel 4.9 rejects `ProtectProc=invisible`. `service.d/kaos-procfs.conf` turns it off, as `kaos-service` does beside Android. Installed in Kali, not tested there; Ubuntu Touch's cold boot uses the same file and had none of these errors (2026-12-31). `power-profiles-daemon` also uses `PrivateUsers=yes` and may still fail.
 - It never sleeps, and the logs show no attempt to. The battery went from 90% at 18 minutes to empty at 4.5 hours (the test phone's battery is worn, about 680 mAh left).
-- `vendor.camera-provider-2-4` keeps crashing with signal 11, 89 times in eight minutes. Probable cause: it asks for Android's `ISensorManager`, which a cold boot doesn't have. Plan: don't start it in Kali and Debian, but leave SailfishOS alone, which shares the script.
+- `vendor.camera-provider-2-4` keeps crashing with signal 11, 89 times in eight minutes. Cause not confirmed: a crash report points at `libssc`, the motion-sensor library, when the sensor service isn't up. The older guess, a missing `ISensorManager`, is doubtful, because nothing in the camera driver uses it. Plan: don't start it in Kali and Debian, but leave SailfishOS alone, which shares the script.
 - Shutting down took five minutes in the long run; not measured since.
 - Phoc crashed once while starting the graphics, in one of the last two starts, and recovered by itself.
 
@@ -148,7 +149,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 ## Next steps
 
 1. **Ubuntu Touch.** Cold boot is set aside in the test copy (2026-12-31). Left: calls with an active SIM, Bluetooth pairing, the camera and sleep, then put it in the copy that the app installs. Beside Android: test sound by ear, the microphone and a long sleep. Try it without the `CLONE_PIDFD` workaround.
-2. **SailfishOS.** Test a long sleep and how sound sounds. Camera waits for TRD-038.
+2. **SailfishOS.** Put the camera fixes in the package and image (TRD-038). Test zoom, flash, a long sleep and how sound sounds.
 3. **Kali.** Cold boot: the failing services, sleep and the camera service.
 4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture, sound, vibration and the AI key work. Next: test the side-button wake. Open: swiping isn't smooth yet, and one early start stalled ([plan](exec-plans/active/ios-beside-android.md)).
 5. **Debian.** Cold boot isn't possible yet: Debian 12 is too old for our `phoc`. Plan: move to Debian 13, then add Phosh for cold boots and keep GNOME beside Android ([plan](exec-plans/active/debian-direct-start.md)).
@@ -238,7 +239,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 |---|---|
 | Base | LineageOS 22.2 (Android 15), kernel 4.9.337 |
 | SELinux | `getenforce` on the running phone says Enforcing (2026-12-29), although `system/core/init/selinux.cpp` and the boot arguments ask for permissive; not looked into yet ([notes](references/SELINUX_NOTES.md)) |
-| LibHybris | All 6 layers are built and packaged by `kaos/kaos.mk`. Camera opens but gives no frames (TRD-038) |
+| LibHybris | All 6 layers are built and packaged by `kaos/kaos.mk`. The SailfishOS camera uses `external/droidmedia` instead (TRD-038) |
 | systemd on 4.9 | Works as namespace PID 1 since the kernel fixes of [2026-09-18](handoffs/SESSION_HANDOFF_2026-09-18.md) |
 | ROM selector | Works on the phone (2026-12-29): Android is first and starts after 10 s, a volume key stops the countdown, Restart phone restarts. `reboot deep` was removed on 2026-12-30 because every choice in it failed. `reboot hybridos,<system>` is now a full restart that goes straight into the system once; tested with Sailfish on 2026-12-30, other systems not yet. Without internet, Sailfish started this way shows the year 2013 (the phone's hardware clock can't be set) |
 | Bluetooth | Works again since the 2026-12-29 kernel: stays on, searches and receives nearby devices, no crashes. Pairing not tested. It had crashed on every boot since about 2026-09-27: `TIOCGPTPEER`, added for systemd in `c2f556fc4904`, has the same number (`0x5441`) as Qualcomm's `TIOCPMGET`, so the serial port's clock was never switched on. Only ptys take `TIOCGPTPEER` now |

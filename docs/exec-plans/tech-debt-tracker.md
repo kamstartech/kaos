@@ -25,8 +25,8 @@ Hardware features are declared in `hybris/droid-configs/sparse/usr/share/csd/set
 | Bluetooth | Bluetooth, BluetoothTethering | ✅ Working (re-verified live 2026-07-14, see TRD-032) | TRD-024 / TRD-032 |
 | NFC | NFC | ✅ Working — adapter detected, physical tag read confirmed live | TRD-035 |
 | GPS | GPS | ❓ Not verified | TRD-036 |
-| Cameras | BackCamera + Flash, FrontCamera + Flash | ⚠️ Partial — connects, no frames | TRD-002 / TRD-038 |
-| Media | VideoPlayback | ❌ Not working | TRD-002 / TRD-030 |
+| Cameras | BackCamera + Flash, FrontCamera + Flash | ✅ Photos and 4K video work on the test phone (2027-01-01); flash not confirmed; not in the package yet | TRD-002 / TRD-038 |
+| Media | VideoPlayback | 🟡 YouTube works (2027-01-01); other videos not tested | TRD-002 / TRD-030 |
 | USB | UsbCharging, UsbOtg | ✅ Working | TRD-007 |
 | Fingerprint | Fingerprint | ⚠️ Stack working end-to-end (bridge + daemon + D-Bus), enrollment blocked on shared-TEE storage | TRD-037 |
 
@@ -149,10 +149,10 @@ Kaos banking spoof in `security_getenforce()` made hwservicemanager/servicemanag
 
 ## MEDIUM Priority
 
-### TRD-002: Camera Framework-Layer Bugs — ✅ RESOLVED (see TRD-038 for remaining HAL/firmware issue)
+### TRD-002: Camera Framework-Layer Bugs — ✅ RESOLVED (the rest was TRD-038)
 
 **Path:** `external/droidmedia/` (NOT `external/libhybris/compat/camera` — that description was stale; droidmedia is the actual camera bring-up path for SFOS, libhybris's own camera compat layer was never the blocker).
-**Status:** ✅ Framework layer fully fixed and verified 2026-07-11. `CameraService::connect()` now succeeds end-to-end; camera opens cleanly from both a manual `invoker` launch and a real on-device tap of the Camera app. Preview still doesn't produce frames — that's now tracked separately as **TRD-038** (Qualcomm CamX HAL/firmware layer, below droidmedia).
+**Status:** ✅ Framework layer fully fixed and verified 2026-07-11. `CameraService::connect()` now succeeds end-to-end; camera opens cleanly from both a manual `invoker` launch and a real on-device tap of the Camera app. Preview still didn't produce frames after this; that became **TRD-038**, which turned out to be droidmedia too, not the driver.
 **Impact (historical):** Every camera open attempt failed instantly with GStreamer's generic `CameraBin error: "Could not initialize supporting library."` — no useful diagnostic on its own; three distinct real bugs were hiding behind it, found and fixed one at a time as each was unmasked by fixing the previous one.
 
 **Root cause chain (three separate bugs, each confirmed via live SSH logcat, not guessed):**
@@ -169,7 +169,7 @@ Kaos banking spoof in `security_getenforce()` made hwservicemanager/servicemanag
 - No more `errorNotTrusted` / `Untrusted caller` in logcat
 - No more `Priority score query failed`
 - `media.resource_manager`, `media.camera`, `processinfo` all registered in `service list`
-- Camera still fails ~50-90ms later with `Error condition 0 reported by HAL` from the real CamX HAL — this is a **different, lower layer** and is now tracked as TRD-038, not a droidmedia/framework bug.
+- Camera still fails ~50-90ms later with `Error condition 0 reported by HAL` from the real CamX HAL — this was taken for a lower layer and tracked as TRD-038. That was wrong: see there.
 
 **Debugging note:** `/dev/socket/logdw` was found `0700 root:root` on a fresh deploy (should be broadly writable, matching stock AOSP's `logd.rc` `0222 logd log`), which silently swallowed every `ALOGE`/`ALOGW` from `minimediaservice` (uid `media`) all session — this is why several earlier debugging passes found nothing in logcat. Live workaround: `chmod 666 /dev/socket/logdw /dev/socket/logdr`. Not yet fixed at the source level (whatever creates this socket under droid-hal-init/hybris needs the correct mode) — worth a follow-up TRD if it keeps happening after a fresh deploy.
 
@@ -647,10 +647,29 @@ rfkill list:
 
 ---
 
-### TRD-038: Camera Opens But Produces No Frames — CamX HAL/Firmware Layer (Open)
+### TRD-038: Camera Opens But Produces No Frames — ✅ FIXED IN SOURCE 2027-01-01, not packaged yet
+
+**The camera driver and firmware were never at fault.** All three causes were in our own Android 15 port:
+
+| Fault | What happened | Fix |
+|---|---|---|
+| `droidmediacamera.cpp` lost 18 functions and its message listener in `1774442` | The app stopped in `hybris.c` (`__resolve_sym`), for example on `droid_media_camera_get_buffer_queue` | Upstream's file restored, with the Android 15 connect calls and attribution kept |
+| `SurfaceFlingerAIDL` was not registered | Every `Camera3OutputStream` has a `DisplayEventReceiver`, which waits for that name without a time limit, so starting the picture hung | `services_15_0_0.h` registers it, only if nothing else has |
+| The encoder's input slots were 12 bytes and frame notes are 24 | `MediaCodec: buffer offset and size goes beyond the capacity: offset=0, size=24, cap=12`; the recording stayed empty, the picture fell to 5 per second and stop froze | Sailfish's fix was in `ACodec.cpp` under `HYBRIS_BUILD`, which nothing defines. It now follows `OMX_ANDROID_COMPILE_AS_32BIT_ON_64BIT_PLATFORMS`, as does `HardwareAPI.h` |
+
+`Error condition 0` is `ERROR_CAMERA_DISCONNECTED`. CameraService sends it itself when a client is replaced or goes away; a driver fault is 1. The app opens the camera twice at start, so one such message is normal.
+
+**Checked:** photos from both cameras, and a 13-second 3840x2160 recording with sound: 393 frames, 30.0 per second, no gap over 43 ms. `dumpsys media.camera` lists 30 as the driver's maximum for normal video. In low light it may drop to 7.
+
+**Left:**
+- Package `libdroidmedia.so`, `minisfservice`, `libminisf.so` and `libstagefright.so`, then a new image. Until then a new install has the old files.
+- `frameworks/av` and `frameworks/native` have no repo of ours, so the encoder fix is kept as `patches/sailfish-video-recording.patch`. A fresh source download needs it applied by hand.
+- Give `/dev/socket/logdw` its normal mode in the source (see TRD-002). It is root-only at start, so camera and app messages are lost. That hid all of this; until it is fixed, run `chmod 666 /dev/socket/logdw` before debugging.
+- Test zoom and flash.
+
+**Older notes, July 2026. Their conclusion was wrong; kept for the tests.**
 
 **Depends on:** TRD-002 (framework layer, resolved 2026-07-11) — this is the next layer down.
-**Status:** Open. Root cause narrowed via strace + logcat correlation and a set of concrete elimination tests, but not yet found.
 **Impact:** Camera app opens the camera, then immediately closes with a black/no preview; `droidcamsrc` reports `CameraBin error: "Could not initialize supporting library."` (the same generic message as TRD-002 used to show, but now for a genuinely different reason underneath).
 **Symptom (from logcat, `minimediaservice` PID and `camera.provider@2.4-service` PID vary by boot):**
 ```
