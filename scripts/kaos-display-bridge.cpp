@@ -138,6 +138,7 @@ using android::String8;
 
 static const uint8_t CMD_SHOW = 0x01;
 static const uint8_t CMD_HIDE = 0x02;
+static const uint8_t MSG_PICTURE = 0x10; // to the link client: the system's picture is on the screen
 static const uint8_t CMD_SCREEN_ON = 0x03;
 static const uint8_t CMD_SCREEN_OFF = 0x04;
 static const uint8_t CMD_SCREEN_LEVEL = 0x05; // and 16 bits, 65535 is full; only on CTL_SOCKET_PATH
@@ -715,6 +716,7 @@ int main() {
 
     TouchForwarder touch;
     bool visible = false;
+    bool drawn = false; // the layer holds a picture, which stays there while it is hidden
     bool screen_off = false;
     char start[PROPERTY_VALUE_MAX];
     property_get("kaos.start", start, "");
@@ -730,6 +732,9 @@ int main() {
     // Shared by both the legacy ctl_fd (DGRAM) command path and the new
     // link_client_fd (STREAM) path below -- same protocol, same effect,
     // just two different transports for two different callers.
+    auto tell_picture = [&]() {
+        if (link_client_fd >= 0) send(link_client_fd, &MSG_PICTURE, 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+    };
     auto handle_link_cmd = [&](uint8_t cmd) {
         switch (cmd) {
             case CMD_SHOW:
@@ -751,6 +756,7 @@ int main() {
                         touch.wake();
                     }
                 }
+                if (drawn) tell_picture(); // also to a new client that took over while it was showing
                 break;
             case CMD_HIDE:
                 if (visible) {
@@ -913,7 +919,11 @@ int main() {
                         // Nothing takes pictures while the panel is off, so drawing could block
                         if (visible && renderer_ready && !screen_off) {
                             renderer.draw_frame((const uint8_t *)px, hdr.width, hdr.height, display_width, display_height);
-                            eglSwapBuffers(egl_display, egl_surface);
+                            if (eglSwapBuffers(egl_display, egl_surface) && !drawn) {
+                                drawn = true;
+                                LOGI("First picture drawn");
+                                tell_picture();
+                            }
                             if (timing) {
                                 double t_blit = now_ms();
                                 blit_sum += t_blit - t_rx;
