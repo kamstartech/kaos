@@ -149,7 +149,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 ## Next steps
 
 1. **Ubuntu Touch.** Cold boot is set aside in the test copy (2026-12-31). Left: calls with an active SIM, Bluetooth pairing, the camera and sleep, then put it in the copy that the app installs. Beside Android: test sound by ear, the microphone and a long sleep. Try it without the `CLONE_PIDFD` workaround.
-2. **SailfishOS.** Put the camera fixes in the package and image (TRD-038). Test zoom, flash, a long sleep and how sound sounds.
+2. **SailfishOS.** Put the camera fixes in the package and image (TRD-038). Test zoom, flash, a long sleep and how sound sounds. Then move to 5.2 ([plan](exec-plans/active/sailfish-5.2-update.md)).
 3. **Kali.** Cold boot: the failing services, sleep and the camera service.
 4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture, sound, vibration and the AI key work. Next: test the side-button wake. Open: swiping isn't smooth yet, and one early start stalled ([plan](exec-plans/active/ios-beside-android.md)).
 5. **Debian.** Cold boot isn't possible yet: Debian 12 is too old for our `phoc`. Plan: move to Debian 13, then add Phosh for cold boots and keep GNOME beside Android ([plan](exec-plans/active/debian-direct-start.md)).
