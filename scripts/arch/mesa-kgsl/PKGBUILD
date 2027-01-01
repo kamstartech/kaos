@@ -1,0 +1,59 @@
+# Mesa as Arch ships it, with Android's graphics driver (KGSL) turned on.
+# It sits beside Arch's own mesa; kaos-service points programs to it.
+pkgname=kaos-mesa-kgsl
+pkgver=26.3.3
+pkgrel=1
+pkgdesc="Mesa for phones that use Android's KGSL graphics driver (Zink on Turnip)"
+url="https://www.mesa3d.org/"
+arch=(aarch64)
+license=("MIT AND BSD-3-Clause AND SGI-B-2.0")
+depends=(expat glibc libdrm libgcc libglvnd libstdc++ libx11 libxcb libxshmfence systemd-libs wayland xcb-util-keysyms zlib zstd)
+makedepends=(bison flex glslang libxrandr meson ninja python-mako python-packaging python-yaml wayland-protocols xorgproto)
+options=(!lto !debug)
+source=("https://archive.mesa3d.org/mesa-$pkgver.tar.xz")
+# The same checksum as in Arch's own mesa package
+b2sums=('75db5d47fe7dda4a6514687f461f6dd5a7110ad6640a3bc3458bb390b392c92d67431635a799e3356c552855b17210e797e3af7ae0280ef026b696a17909187d')
+_prefix=/usr/local/mesa-kgsl
+
+build() {
+  local options=(
+    --prefix="$_prefix"
+    --libdir=lib
+    --buildtype=release
+    --wrap-mode=nofallback
+    -D b_ndebug=true
+    -D vulkan-drivers=freedreno
+    -D freedreno-kmds=kgsl,msm
+    -D gallium-drivers=zink
+    # Without x11, Mesa leaves out zink_dri.so
+    -D platforms=wayland,x11
+    -D egl=enabled
+    -D gbm=enabled
+    -D glvnd=enabled
+    -D glx=disabled
+    -D gles1=disabled
+    -D gles2=enabled
+    -D llvm=disabled
+    -D gallium-va=disabled
+    -D lmsensors=disabled
+    -D libunwind=disabled
+    -D valgrind=disabled
+    -D microsoft-clc=disabled
+    -D spirv-tools=disabled
+  )
+  rm -rf build
+  meson setup build "mesa-$pkgver" "${options[@]}"
+  ninja -C build -j"${JOBS:-$(nproc)}"
+}
+
+package() {
+  DESTDIR="$pkgdir" ninja -C build install
+  local file
+  for file in lib/libEGL_mesa.so.0 lib/libgbm.so.1 lib/libvulkan_freedreno.so lib/dri/zink_dri.so \
+              share/glvnd/egl_vendor.d/50_mesa.json share/vulkan/icd.d/freedreno_icd.aarch64.json; do
+    [ -e "$pkgdir$_prefix/$file" ] || { echo "Missing in the result: $file" >&2; return 1; }
+  done
+  grep -q /dev/kgsl-3d0 "$pkgdir$_prefix/lib/libvulkan_freedreno.so" || { echo "Built without KGSL" >&2; return 1; }
+  rm -rf "$pkgdir$_prefix/include" "$pkgdir$_prefix/lib/pkgconfig"
+  install -Dm644 "mesa-$pkgver/docs/license.rst" "$pkgdir/usr/share/licenses/$pkgname/license.rst"
+}

@@ -104,7 +104,7 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 3. **Kali.** Cold boot: the failing services, sleep and the camera service.
 4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture, sound, vibration and the AI key work. Next: test the side-button wake. Open: swiping isn't smooth yet, one early start stalled, and the microphone isn't connected ([plan](exec-plans/active/ios-beside-android.md)).
 5. **Debian.** Cold boot isn't possible yet: Debian 12 is too old for our `phoc`. Plan: move to Debian 13, then add Phosh for cold boots and keep GNOME beside Android ([plan](exec-plans/active/debian-direct-start.md)).
-6. **Arch Linux**, the next new system ([plan](exec-plans/active/arch-linux.md)). First question: does its systemd 263 start on our kernel?
+6. **Arch Linux**, the next new system ([plan](exec-plans/active/arch-linux.md)). A test copy, `arch-bare`, runs beside Android with systemd 263, and Plasma Mobile draws its home screen there on the graphics chip (2027-01-01), only from Arch's packages plus our Mesa build. Seen only in pictures taken inside Arch: not in the app, no touch, not on its own yet.
 
 ## Waiting on a build
 
