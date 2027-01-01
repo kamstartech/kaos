@@ -398,6 +398,8 @@ static int start_wifi(void) {
     s = wpa_open(SOCKET_DIR "/" CARD);
     if (s < 0) { LOG("no answer from the Wi-Fi card"); return -1; }
     if (!wpa_ok(s, "SCAN_INTERVAL 15")) LOG("could not set how often to look for networks");
+    /* as in Android: without it the kernel leaves the network before each sleep, and that stops the sleep */
+    if (!wpa_ok(s, "SET wowlan_triggers magic_pkt")) LOG("could not keep Wi-Fi connected during sleep");
     if (!add_saved_networks(s) || !wpa_ok(s, "RECONNECT")) { close(s); return -1; }
     return s;
 }

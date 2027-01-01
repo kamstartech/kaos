@@ -4,6 +4,7 @@ Newest first. Read the latest, then [STATUS](../STATUS.md).
 
 | Date | Topic |
 |---|---|
+| [2027-01-01](SESSION_HANDOFF_2027-01-01.md) | iOS without Android: sleep fixed; boot animation letters, trailer draft, Arch plan |
 | [2026-12-31](SESSION_HANDOFF_2026-12-31.md) | Ubuntu Touch without Android, restart from the app, sharing Android's files, faster image builds, building on a Mac |
 | [2026-12-30](SESSION_HANDOFF_2026-12-30.md) | All systems installable from the app, recovery clean-up, Kali without Android |
 | [2026-12-29](SESSION_HANDOFF_2026-12-29.md) | Ubuntu Touch beside Android |

@@ -28,6 +28,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/timerfd.h>
 #include <sys/un.h>
 #include <time.h>
 #include <sys/ioctl.h>
@@ -55,6 +56,15 @@
 #ifndef SHORTEST_LOCK_S
 #define SHORTEST_LOCK_S 30    /* the least iOS offers */
 #endif
+#ifndef SLEEP_DIR
+#define SLEEP_DIR "/sys/power/"
+#define WAKE_CLOCK CLOCK_BOOTTIME_ALARM /* rings while the phone sleeps */
+#define SLEEP_AFTER_MS 60000
+#define SLEEP_S 300           /* then iOS gets AWAKE_S to fetch what is new */
+#define AWAKE_S 30
+#define AWAKE_EVENT_S 10      /* the same after Wi-Fi traffic or a button; a lit screen or sound keeps it awake longer */
+#endif
+#define WAKE_LOCK "kaos-ios"  /* the name that the kaos-ios script uses */
 #define QUIET 30              /* out of 32767: less is silence */
 #define FINGERS 10 /* the display bridge numbers fingers 0 to 9, and its wake-up tap 10 */
 #define BLACK 3
@@ -268,6 +278,75 @@ static void lock_when_idle(const char *path, int64_t now) {
     LOG("not used for %lld s: locking", (long long)limit);
     last_used = now;
     side_button(true);
+}
+
+/* --- Sleep: with the screen off and nothing playing, iOS stands still most of the time --- */
+static _Atomic bool *may_sleep;  /* shared with the process that puts the phone to sleep */
+
+static void update_may_sleep(int64_t now) {
+    static int64_t off_since;
+    if (panel_on || lit || key_up_at || panel < 0) off_since = now;
+    int64_t quiet_since = last_sound > last_used ? last_sound : last_used;
+    if (off_since > quiet_since) quiet_since = off_since;
+    *may_sleep = now - quiet_since >= SLEEP_AFTER_MS;
+}
+
+static bool write_text(const char *path, const char *text) {
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text);
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+static bool says_one(const char *path) {
+    char c = 0;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { if (read(fd, &c, 1) != 1) c = 0; close(fd); }
+    return c == '1';
+}
+
+/* The USB port refuses to sleep with a cable in it */
+static bool plugged_in(void) { return says_one(POWER_DIR "usb/present") || says_one(POWER_DIR "wireless/online"); }
+
+static int64_t slept_ms(void) {
+    struct timespec all, awake;
+    clock_gettime(CLOCK_BOOTTIME, &all);
+    clock_gettime(CLOCK_MONOTONIC, &awake);
+    return (all.tv_sec - awake.tv_sec) * 1000LL + (all.tv_nsec - awake.tv_nsec) / 1000000;
+}
+
+/* Stays root, which the wake lock and the alarm need */
+static void sleep_process(pid_t parent) {
+    int count = open(SLEEP_DIR "wakeup_count", O_RDWR | O_CLOEXEC), alarm = timerfd_create(WAKE_CLOCK, TFD_NONBLOCK | TFD_CLOEXEC);
+    bool refused = false;
+    if (count < 0 || alarm < 0) { LOG("the phone can't sleep: %s", strerror(errno)); _exit(1); }
+    while (getppid() == parent) {
+        usleep(500000);
+        if (!*may_sleep || plugged_in()) continue;
+        char events[32];
+        uint64_t rang = 0;
+        int64_t before = slept_ms();
+        write_text(SLEEP_DIR "wake_unlock", WAKE_LOCK);
+        ssize_t n = pread(count, events, sizeof events, 0); /* waits while something else needs the phone awake */
+        bool set = !timerfd_settime(alarm, 0, &(struct itimerspec){.it_value.tv_sec = SLEEP_S}, NULL);
+        /* The kernel refuses if anything happened since that read */
+        bool wanted = set && *may_sleep && !plugged_in(), slept = wanted && n > 0 && pwrite(count, events, n, 0) == n && write_text(SLEEP_DIR "state", "mem");
+        write_text(SLEEP_DIR "wake_lock", WAKE_LOCK);
+        if (read(alarm, &rang, sizeof rang) < 0) rang = 0;
+        timerfd_settime(alarm, 0, &(struct itimerspec){0}, NULL);
+        if (slept) LOG("slept %lld s, woken by %s", (long long)(slept_ms() - before) / 1000, rang ? "the alarm" : "the phone");
+        else if (wanted && !refused) LOG("the phone did not go to sleep, trying again");
+        refused = wanted && !slept;
+        sleep(slept ? rang ? AWAKE_S : AWAKE_EVENT_S : wanted ? 5 : 0);
+    }
+    _exit(0);
+}
+
+static void start_sleep_process(void) {
+    pid_t parent = getpid();
+    may_sleep = mmap(NULL, sizeof *may_sleep, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (may_sleep == MAP_FAILED) { may_sleep = NULL; return; }
+    if (fork() == 0) sleep_process(parent);
 }
 
 static void send_touch(uint32_t finger, uint32_t phase, int32_t x, int32_t y) {
@@ -632,6 +711,7 @@ int main(int argc, char **argv) {
     direct = getenv("KAOS_IOS_DIRECT") != NULL;
     const char *auto_lock = getenv("KAOS_IOS_SETTINGS");
     for (int n = 0, i = 0; direct && n < BUTTON_DEVICES && (buttons[n] = open_buttons(&i, true, O_NONBLOCK)) >= 0; n++) {}
+    if (direct) start_sleep_process();
     become_shell();
     size_buffers(screen_w, screen_h);
     if (argc > 4) start_thread(sound_thread, argv[4]);
@@ -658,6 +738,7 @@ int main(int argc, char **argv) {
         present();
         if (direct) light_panel();
         if (direct && auto_lock) lock_when_idle(auto_lock, now);
+        if (may_sleep) update_may_sleep(now);
 
         struct pollfd p[5 + BUTTON_DEVICES] = {{panel, POLLIN, 0}, {display, POLLIN, 0}, {listener, POLLIN, 0}, {toucher, POLLIN, 0}, {battery, POLLIN, 0}};
         for (int i = 0; i < BUTTON_DEVICES; i++) p[5 + i] = (struct pollfd){buttons[i], POLLIN, 0};

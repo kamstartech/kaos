@@ -132,6 +132,15 @@ Check `cat /proc/sys/kernel/pid_max`. Above 65535, Android's 32-bit services can
 
 `kaos-service` has locked the limit since 2026-12-28. To recover, `echo 65535 > /proc/sys/kernel/pid_max`, then restart `android.hardware.audio.service` and `audioserver`. Don't run `debuggerd` on a 32-bit service first; it starts an endless chain of crash dumps.
 
+## The Phone Never Sleeps on Wi-Fi
+
+`dmesg` shows `Wakeup pending, aborting suspend` and `active wakeup source: mgmt_txrx tx_cmp` at every try. The kernel leaves the Wi-Fi network before sleeping unless WoWLAN is set, and sending the goodbye message keeps the phone awake.
+
+- Check: `iw phy phy0 wowlan show`. "Disabled" means this problem.
+- Try it at once: `iw phy phy0 wowlan enable magic-packet`. It lasts until a restart.
+- Lasting fix: give `wpa_supplicant` `wowlan_triggers=magic_pkt`. Android does so in its overlay file, `kaos-ios-wifi` since 2027-01-01. Systems with their own Wi-Fi setup may need it too; Kali is not checked.
+- The USB cable also keeps the phone awake, so test without it.
+
 ## GNOME Is Black or Has Missing Parts
 Debian's GNOME needs all of these, set up by `kaos-service` and `build-mesa-kgsl-chroot.sh`:
 - **Black picture:** Mesa must be built with `MESA_GLVND=enabled`. mutter uses libglvnd's `libGL`, whose calls go nowhere with a non-glvnd `libEGL`.
