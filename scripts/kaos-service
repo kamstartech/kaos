@@ -2284,7 +2284,7 @@ show_status() {
         _ns_distro=${_ns%% *}; _ns_pid=${_ns##* }
         echo "Inactive (but '$_ns_distro' namespace is running, PID $_ns_pid)"
     else
-        [ -f "$PID_FILE" ] && rm -f "$PID_FILE"
+        # Never delete the PID file here: a start may have written it a moment ago
         echo "Inactive"
     fi
 }
