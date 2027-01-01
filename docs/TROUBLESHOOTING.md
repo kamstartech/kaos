@@ -88,6 +88,9 @@ distro" symptom) until `status=installed` was set for the distros actually prese
 Fixed end-to-end and reboot-tested the same night: SailfishOS booted successfully from
 the cold-boot selector after the `status=installed` correction.
 
+To keep a system but leave it out of the app and the menu, set `status=hidden`
+(`available` does not work: the app sets it back while the folder exists).
+
 ## SailfishOS lipstick Crashes on Cold Boot
 **Symptoms:** `g_signal_handlers_disconnect_matched: assertion 'G_TYPE_CHECK_INSTANCE (instance)' failed` / pulseaudio SIGABRT  
 **Root cause chain:** `vendor.audio-hal` crash-loops → pulseaudio `module-droid-card` fails to open output stream → pulseaudio `pa_hashmap_isempty` assertion on shutdown → lipstick NULL GObject GLib assertion.  

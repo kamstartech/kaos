@@ -78,10 +78,11 @@ beside_layer_ready() {
     [ "$PROFILE_BESIDE" = "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && [ -x "$BESIDE_TOP/layer/usr/libexec/kaos/beside-setup" ]
 }
 
-# Debian and Kali have no layer; their PipeWire plays into the same pipe
+# Debian, Kali and Arch (second path) have no layer; their PipeWire plays into the same pipe
 pipewire_sound() {
     [ "$PROFILE_BESIDE" != "1" ] && [ "$(getprop persist.kaos.linux_mode)" != "1" ] && [ -x /system/bin/kaos-audio-bridge ] && \
-        [ -e "$REAL_CHROOT/usr/lib/aarch64-linux-gnu/pipewire-0.3/libpipewire-module-pipe-tunnel.so" ]
+        ls "$REAL_CHROOT"/usr/lib/aarch64-linux-gnu/pipewire-0.3/libpipewire-module-pipe-tunnel.so \
+           "$REAL_CHROOT"/usr/lib/pipewire-0.3/libpipewire-module-pipe-tunnel.so 2>/dev/null | grep -q .
 }
 
 # gfx=hwcomposer needs a rootfs that ships libhybris and the TLS shim; otherwise Mesa is used

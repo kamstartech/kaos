@@ -3,6 +3,8 @@
 **Status:** step 1 done, 2027-01-01: Arch with systemd 263 starts beside Android as `arch-bare`, and Plasma Mobile 6.8.4 draws its home screen there on the graphics chip. Next: picture and touch in the Kaos app. Starting on its own is not tried.
 **Target (decided by the user 2027-01-01):** Arch with Plasma Mobile, only Arch's own packages and no parts of other distributions, beside Android and on its own, installed from the Kaos app.
 
+The test copy on the phone was called `arch-bare` until 2027-01-01 and is now `arch`.
+
 ## Finding
 
 Arch itself has no official ARM version, so this uses [Arch Linux ARM](https://archlinuxarm.org/). It is current and already has Phosh. Kali is the closest system we have: also rolling, also Phosh on libhybris.
@@ -49,6 +51,11 @@ After `pacman -Su` (85 packages): systemd 263-2, `running` after 2.1 s, no servi
 - **`lstopo` flickers while scrolling, by its own design:** it clears its visible window and draws it again, without a second buffer. Recorded pictures were fully white in between. `XWAYLAND_NO_GLAMOR=1` made no difference and is not used.
 - **Terminal:** systemd 263 mounts `/dev/pts` again with `ptmxmode=000`, so only root could open a terminal and `qmlkonsole` stayed empty. `kaos-service` now writes `/etc/tmpfiles.d/kaos-terminal.conf` into every system; confirmed on the screen after a restart of `arch-bare`. Kali has systemd 262 and may be affected too.
 - **Stopping Plasma:** its programs belong to the user's systemd, so `kaos-plasma.service` needs its own `ExecStop`. A full stop took 21 s in the first test (to be made faster).
+- **Apps in the test copy, to carry over into the image:** `plasma-settings angelfish koko kweather kclock kalk calindori marknote fastfetch`, all made for phones except `fastfetch`. Dolphin is a desktop app and was removed. The developer tools that come with other packages (Qt tools, `lstopo`, Vulkan Cube, Vim) are hidden with copies in `/usr/local/share/applications` that say `NoDisplay=true`.
+- **Network:** works through Android. Plasma's Wi-Fi tile says "Off", because NetworkManager doesn't run beside Android.
+  For now the symbol is hidden in the test copy (empty `network-unavailable` icons in `/usr/local/share/icons`, tile moved to `disabledQuickSettings`); the image needs the same.
+- **Sound:** `kaos-service` only looked for PipeWire's pipe module in Debian's folder; it now also looks in Arch's `/usr/lib/pipewire-0.3`. Turned on by hand in the running copy on 2027-01-01, and confirmed by the user. The script is on the phone; it comes on by itself after a start of Arch. Microphone not done.
+- **Open: the kernel's network clean-up gets stuck** (`unregister_netdevice: waiting for lo to become free. Usage count = 1`, first seen on 2027-01-01 at about 16:04, right after Arch was stopped and started). From then on nothing can create a network namespace until the phone restarts: `systemd-localed` (`PrivateNetwork=yes`) and the browser Angelfish hang in `copy_net_ns` and can't be killed. Android's network goes on working. Cause not found. After a phone restart, one stop and start of Arch (with Angelfish open) did not bring it back, so stopping alone is not the trigger.
 - **Open: Vulkan programs that ask for `VK_KHR_display` don't start** (`vkcubepp`, `vulkaninfo`): Turnip's KGSL part refuses it.
 - **Connect in the app (written 2027-01-01; the scripts are installed, the app is not built):** the app refused Arch, because it asks for `seatd` or our libseat file and for a `display-manager.service`. `PhoshApp` now accepts KWin, `kaos-plasma-session` starts Plasma by itself and brings that link, and `kaos-service` knows `ui=plasma` (profile `arch.sh`) and then writes no Phosh files. `ui=none` is respected now too.
 
@@ -81,7 +88,7 @@ What decides is whether the shell can draw through Android's graphics driver, wh
 2. **Build script.** `build-rootfs.sh` calls `apt-get` and `debootstrap` directly in `stage_installs`. Give Arch its own version of that stage with the same package groups; keep `stage_compile` and `stage_settings` shared. Remove Arch's own kernel and firmware packages.
 3. **Screen beside Android.** Build libhybris, `wlroots-hwcomposer` and `phoc` in it as for Kali. Check picture, touch, keyboard, sound, internet and time zone.
 4. **On its own.** Use Kali's direct start in `kaos.init` (and its app copy). Check Wi-Fi, power button, sound and restart.
-5. **Name, colour and logo** in every place that lists systems: `distros.conf`, `distros-lib.sh`, `kaos-service`, `DistroManager.standardName()`, `Ui.color()`, `looks[]` in `system_menu.c`, `menu_logos/`, and the boot animation's `OS_LOGOS` (seven logos, 360/7 degrees apart).
+5. **Name, colour and logo** in every place that lists systems: `distros.conf`, `distros-lib.sh`, `kaos-service`, `DistroManager.standardName()`, `Ui.color()`, `looks[]` in `system_menu.c`, `menu_logos/`, and the boot animation's `OS_LOGOS` (seven logos, 360/7 degrees apart). Done on 2027-01-01 in the app, the start menu and the boot animation. **The start menu already lists the test copy, but choosing it is not expected to work:** Arch has no direct start yet.
 6. **Publish** the image and the list, after asking.
 
 ## Risks
