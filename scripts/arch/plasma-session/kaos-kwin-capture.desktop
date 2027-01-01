@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Kaos screen
+Comment=Lets KWin give the picture and take touch
+Exec=/usr/local/bin/kaos-ui-capture
+NoDisplay=true
+X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_kwin_fake_input

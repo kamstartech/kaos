@@ -390,9 +390,13 @@ start_namespace() {
         printf '[Journal]\nSystemMaxUse=30M\nSystemMaxFileSize=5M\nRuntimeMaxUse=8M\nMaxRetentionSec=2week\nMaxLevelStore=info\n' \
             > "$CHROOT/etc/systemd/journald.conf.d/zz-kaos-logs.conf"
 
-        # SailfishOS uses lipstick as compositor, not phosh. Skip phosh setup entirely.
+        # Newer systemd (Arch, 263) mounts /dev/pts again so that only root can open a terminal
+        mkdir -p "$CHROOT/etc/tmpfiles.d"
+        echo 'z /dev/pts/ptmx 0666 root root -' > "$CHROOT/etc/tmpfiles.d/kaos-terminal.conf"
+
+        # These bring their own screen program (Plasma: package kaos-plasma-session), so skip the Phosh setup
         IS_SFOS=0
-        case "$PROFILE_UI" in sailfish|lomiri) IS_SFOS=1 ;; esac
+        case "$PROFILE_UI" in sailfish|lomiri|plasma|none) IS_SFOS=1 ;; esac
 
         if [ "$IS_SFOS" = "0" ]; then
             # Debian's gnome-core uses GNOME Shell/mutter, not phosh/phoc --

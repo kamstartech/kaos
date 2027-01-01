@@ -1,0 +1,12 @@
+# Plasma Mobile 6.8.4 can't load its swipe gestures with Qt 6.12; same change as KDE's commit 8e8ad172b1
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = plasma-mobile
+Target = kaos-plasma-session
+
+[Action]
+Description = Repairing Plasma's swipe gestures for Qt 6.12...
+When = PostTransaction
+Exec = /usr/bin/sed -i "s/function setTaskOffsetValue(value: int, immediately = false/function setTaskOffsetValue(value, immediately = false/" /usr/share/kwin/effects/mobiletaskswitcher/contents/ui/TaskList.qml

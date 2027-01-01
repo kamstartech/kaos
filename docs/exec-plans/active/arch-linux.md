@@ -33,9 +33,24 @@ After `pacman -Su` (85 packages): systemd 263-2, `running` after 2.1 s, no servi
 - On VGEM KWin can't draw into its own output buffers (`EGL_BAD_ALLOC`, "Rendering a layer failed"). On the graphics chip this error is gone.
 - KWin ignores `--scale` for what programs see; `kscreen-doctor output.Virtual-0.scale.2.5` after the start gives the right size.
 - **On the graphics chip:** Zink on Turnip, Adreno 630, OpenGL 4.6, with `KWIN_RENDER_NODES=/dev/dri/renderD128` and the variables that `kaos-service` sets for Debian. Our Mesa refuses `card1`. At rest Plasma uses almost no processor time.
-- **KWin must not have its file capability.** Arch gives `kwin_wayland` `cap_sys_nice`, and then the libraries ignore `LD_LIBRARY_PATH` and `GBM_BACKENDS_PATH` ("Failed to create gbm device"). `setpriv --no-new-privs` doesn't help on 4.9, because its `cap_bprm_secureexec()` still looks at the file. The test uses a copy without it; for the image, a `pacman` hook should remove it after each KWin update.
+- **KWin must not have its file capability.** Arch gives `kwin_wayland` `cap_sys_nice`, and then the libraries ignore `LD_LIBRARY_PATH` and `GBM_BACKENDS_PATH` ("Failed to create gbm device"). `setpriv --no-new-privs` doesn't help on 4.9, because its `cap_bprm_secureexec()` still looks at the file. A `pacman` hook in `kaos-plasma-session` removes it, also after each KWin update.
 - **Why our own Mesa:** Arch's Mesa is built with `freedreno-kmds=msm,virtio`, without `kgsl`, so it can't use this phone's chip. Our own Mesa, built for Arch, has to sit beside it as in Debian. `scripts/arch/build-package.sh mesa-kgsl` builds it as the `pacman` package `kaos-mesa-kgsl` in `/usr/local/mesa-kgsl` (built and working 2027-01-01). It is Mesa 26.3.3, Arch's own version, without patches: three of the four fixes in `mesa-kgsl` 25.1.4 are upstream now, and `platforms=wayland,x11` replaces the fourth. Our kernel lacks `KGSL_PROP_GPU_VA64_SIZE`, sparse memory and `GPU_AUX_COMMAND`; the source treats them as optional.
-- **Picture to the Kaos app:** KWin has its own screencast and input protocols; `kaos-gnome-capture.c` speaks mutter's and needs a KWin version.
+- **Picture to the Kaos app:** `scripts/arch/plasma-session/` builds the package `kaos-plasma-session` (2027-01-01). It takes the picture through `zkde_screencast` and sends touch through `fake_input`; the rest is shared with `kaos-gnome-capture.c`, whose GNOME program should behave as before but was not tested again on Debian. KWin gives it 1080 x 2340 and the display bridge takes the frames. **On the screen (2027-01-01):** touch works well (confirmed by the user). KWin allows the program through its `.desktop` file, without test switches.
+- **Speed:** without dmabuf KWin redraws the whole screen and waits for a copy to normal memory for every picture. `kwin-direct.h` takes the picture as a dmabuf (KWin offers linear and Qualcomm's compressed layout) and reads it at low GPU priority; the kernel has no fences for this, so the last picture is read again after 60 ms. `KAOS_NO_DIRECT=1` forces the old way, `KAOS_TIMING=1` logs the picture rate. While swiping, one run each:
+
+  | Lowest GPU speed | Normal memory | Direct |
+  |---|---|---|
+  | 257 MHz (default) | 23-26 fps | 30 fps |
+  | 520 MHz | not measured | 49-50 fps |
+  | 710 MHz | 30-34 fps | 50-52 fps |
+
+  The GPU governor stays at 257 MHz by itself, because the chip is only about 45 % busy. A higher lowest speed while Arch is shown is not written yet.
+- **Swipe gestures:** Plasma Mobile 6.8.4 can't load its task switcher with Qt 6.12, so no gesture from the bottom edge worked. KDE's commit `8e8ad172b1` (not in a release on 2027-01-01) removes one type annotation; `kaos-gestures.hook` makes the same change. Confirmed on the phone.
+- **`lstopo` flickers while scrolling, by its own design:** it clears its visible window and draws it again, without a second buffer. Recorded pictures were fully white in between. `XWAYLAND_NO_GLAMOR=1` made no difference and is not used.
+- **Terminal:** systemd 263 mounts `/dev/pts` again with `ptmxmode=000`, so only root could open a terminal and `qmlkonsole` stayed empty. `kaos-service` now writes `/etc/tmpfiles.d/kaos-terminal.conf` into every system; confirmed on the screen after a restart of `arch-bare`. Kali has systemd 262 and may be affected too.
+- **Stopping Plasma:** its programs belong to the user's systemd, so `kaos-plasma.service` needs its own `ExecStop`. A full stop took 21 s in the first test (to be made faster).
+- **Open: Vulkan programs that ask for `VK_KHR_display` don't start** (`vkcubepp`, `vulkaninfo`): Turnip's KGSL part refuses it.
+- **Connect in the app (written 2027-01-01; the scripts are installed, the app is not built):** the app refused Arch, because it asks for `seatd` or our libseat file and for a `display-manager.service`. `PhoshApp` now accepts KWin, `kaos-plasma-session` starts Plasma by itself and brings that link, and `kaos-service` knows `ui=plasma` (profile `arch.sh`) and then writes no Phosh files. `ui=none` is respected now too.
 
 ## Which phone shell
 

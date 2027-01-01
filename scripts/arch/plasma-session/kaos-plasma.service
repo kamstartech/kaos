@@ -1,0 +1,23 @@
+[Unit]
+Description=Plasma Mobile beside Android
+ConditionPathExists=/etc/kaos-overlay-active
+Conflicts=getty@tty1.service
+After=systemd-user-sessions.service dbus.socket systemd-logind.service
+Wants=dbus.socket kaos-plasma-stream.service
+
+[Service]
+User=1000
+PAMName=login
+WorkingDirectory=~
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=KDE XDG_CURRENT_DESKTOP=KDE
+# Without a seat polkit asks for a password for things a local user may do
+Environment=XDG_SEAT=seat0 XDG_VTNR=1
+Environment=LANG=C.UTF-8
+EnvironmentFile=/usr/lib/kaos/plasma.env
+ExecStart=/usr/bin/startplasmamobile
+# Plasma's programs belong to the user's own systemd and would otherwise keep running
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+ExecStop=-/usr/bin/systemctl --user stop plasma-workspace.target plasma-kwin_wayland.service graphical-session.target
+TimeoutStopSec=20
+Restart=always
+RestartSec=5

@@ -1,0 +1,17 @@
+# With a file capability, KWin ignores the settings that lead to our Mesa
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/bin/kwin_wayland
+
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = kaos-plasma-session
+
+[Action]
+Description = Letting KWin use the phone's graphics driver...
+When = PostTransaction
+Exec = /bin/sh -c 'setcap -q -r /usr/bin/kwin_wayland 2>/dev/null || true'

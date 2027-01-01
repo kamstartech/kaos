@@ -51,6 +51,7 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/scripts/distro-profiles/generic.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/kaos/distro-profiles/generic.sh \
     $(LOCAL_PATH)/scripts/distro-profiles/kali.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/kaos/distro-profiles/kali.sh \
+    $(LOCAL_PATH)/scripts/distro-profiles/arch.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/kaos/distro-profiles/arch.sh \
     $(LOCAL_PATH)/scripts/distro-profiles/debian.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/kaos/distro-profiles/debian.sh \
     $(LOCAL_PATH)/scripts/distro-profiles/sailfish.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/kaos/distro-profiles/sailfish.sh \
     $(LOCAL_PATH)/scripts/distro-profiles/droidian.sh:$(TARGET_COPY_OUT_SYSTEM)/etc/kaos/distro-profiles/droidian.sh \

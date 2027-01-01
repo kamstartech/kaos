@@ -1,0 +1,15 @@
+#!/bin/sh
+# Waits for KWin, then connects its picture and touch to the Kaos app
+i=0
+until busctl --user status org.kde.KWin >/dev/null 2>&1 &&
+      WAYLAND_DISPLAY="$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p')" && [ -n "$WAYLAND_DISPLAY" ]; do
+    i=$((i + 1)); [ "$i" -lt 120 ] || exit 1
+    sleep 1
+done
+export WAYLAND_DISPLAY
+# At the very first start, set a size that suits a phone; KWin remembers it
+mark="$HOME/.local/state/kaos-scale-set"
+if [ ! -e "$mark" ] && timeout 20 kscreen-doctor output.1.scale.2.5 >/dev/null 2>&1; then
+    mkdir -p "${mark%/*}" && : > "$mark"
+fi
+exec /usr/local/bin/kaos-ui-capture

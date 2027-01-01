@@ -5,6 +5,7 @@
  * and speaks the same KFR1 protocol to /dev/socket/kaos_ui.sock. Headless mutter
  * also ignores libinput, so kaos-touch events go in through RemoteDesktop.
  * Installed as /usr/local/bin/kaos-ui-capture, the name the Android app looks for.
+ * arch/plasma-session/kaos-kwin-capture.c includes this file for everything but the GNOME parts.
  *
  * Build: gcc -O3 -Wall -o kaos-ui-capture kaos-gnome-capture.c \
  *            $(pkg-config --cflags --libs libpipewire-0.3 gio-2.0 gio-unix-2.0)
@@ -45,8 +46,10 @@ struct slot { gboolean active, was_active, moved; int x, y; };
 
 static GMainLoop *loop;
 static int exit_code = 1;
+#ifndef KAOS_KWIN
 static GDBusConnection *bus;
 static char *rd_session, *sc_stream;
+#endif
 
 static struct pw_loop *pwl;
 static struct pw_stream *stream;
@@ -70,6 +73,17 @@ static void quit(const char *why) {
     LOG("%s, exiting", why);
     g_main_loop_quit(loop);
 }
+
+#ifdef KAOS_KWIN
+static struct pw_buffer *reading, *settling;
+static int n_modifiers;
+static uint64_t modifiers[16];
+static gint64 read_us;
+static void start_read(struct pw_buffer *b, struct out_buf *to, gboolean again);
+static void stop_settling(void);
+static void forget_buffer(struct pw_buffer *b);
+static void offer_formats(void);
+#endif
 
 /* ---- frames to the bridge ---- */
 
@@ -140,6 +154,16 @@ static void copy_frame(uint8_t *dst, const uint8_t *src, int src_stride) {
 static void flush_held(void) {
     struct out_buf *b = !out[0].inflight ? &out[0] : !out[1].inflight ? &out[1] : NULL;
     if (!held || !b) return;
+#ifdef KAOS_KWIN
+    if (reading) return;
+    if (held->buffer->datas[0].type == SPA_DATA_DmaBuf) {
+        struct pw_buffer *newest = held;
+        held = NULL;
+        if (!(newest->buffer->datas[0].chunk->flags & SPA_CHUNK_FLAG_CORRUPTED)) start_read(newest, b, FALSE);
+        else pw_stream_queue_buffer(stream, newest);
+        return;
+    }
+#endif
     struct spa_data *d = &held->buffer->datas[0];
     const int stride = d->chunk->stride ? d->chunk->stride : (int)fmt.size.width * 4;
     const size_t need = (size_t)stride * fmt.size.height;
@@ -181,6 +205,10 @@ static gboolean on_idle_tick(gpointer data) {
         if (n_frames)
             LOG("TIMING %.1f fps, copy %.1f ms, %u skipped", n_frames * 1e6 / (now - stats_us),
                 copy_us / 1000.0 / n_frames, n_dropped);
+#ifdef KAOS_KWIN
+        if (read_us && n_frames) LOG("TIMING direct, waited %.1f ms for the graphics chip", read_us / 1000.0 / n_frames);
+        read_us = 0;
+#endif
         n_frames = n_dropped = 0;
         copy_us = 0;
         stats_us = now;
@@ -199,6 +227,9 @@ static void on_process(void *data) {
         }
         held = b;
     }
+#ifdef KAOS_KWIN
+    if (held) stop_settling();
+#endif
     flush_held();
 }
 
@@ -209,14 +240,24 @@ static void on_param_changed(void *data, uint32_t id, const struct spa_pod *para
     if (!param || id != SPA_PARAM_Format || spa_format_video_raw_parse(param, &fmt) < 0) return;
     LOG("Stream is %ux%u, format %u", fmt.size.width, fmt.size.height, fmt.format);
     last_sent = NULL;
+    int types = (1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr);
+#ifdef KAOS_KWIN
+    if (spa_pod_find_prop(param, NULL, SPA_FORMAT_VIDEO_modifier)) {
+        types = 1 << SPA_DATA_DmaBuf;
+        LOG("Direct from graphics memory, layout 0x%llx", (unsigned long long)fmt.modifier);
+    }
+#endif
     params[0] = spa_pod_builder_add_object(&pb, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
         SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
-        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)));
+        SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(types));
     pw_stream_update_params(stream, params, 1);
 }
 
 static void on_remove_buffer(void *data, struct pw_buffer *b) {
     if (held == b) held = NULL;
+#ifdef KAOS_KWIN
+    forget_buffer(b);
+#endif
 }
 
 static void on_state(void *data, enum pw_stream_state old, enum pw_stream_state state, const char *err) {
@@ -238,11 +279,51 @@ static gboolean on_pw_fd(gint fd, GIOCondition cond, gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+#define FORMAT_PROPS \
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video), \
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw), \
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBx, \
+            SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA), \
+        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1080, 2340), \
+            &SPA_RECTANGLE(1, 1), &SPA_RECTANGLE(8192, 8192)), \
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&SPA_FRACTION(0, 1)), \
+        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(60, 1), \
+            &SPA_FRACTION(1, 1), &SPA_FRACTION(120, 1))
+
+static int build_formats(struct spa_pod_builder *pb, const struct spa_pod **params) {
+    int n = 0;
+#ifdef KAOS_KWIN
+    if (n_modifiers) {
+        struct spa_pod_frame f[2];
+        spa_pod_builder_push_object(pb, &f[0], SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+        spa_pod_builder_add(pb, FORMAT_PROPS, 0);
+        spa_pod_builder_prop(pb, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
+        spa_pod_builder_push_choice(pb, &f[1], SPA_CHOICE_Enum, 0);
+        spa_pod_builder_long(pb, modifiers[0]);
+        for (int i = 0; i < n_modifiers; i++) spa_pod_builder_long(pb, modifiers[i]);
+        spa_pod_builder_pop(pb, &f[1]);
+        params[n++] = spa_pod_builder_pop(pb, &f[0]);
+    }
+#endif
+    params[n++] = spa_pod_builder_add_object(pb, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat, FORMAT_PROPS);
+    return n;
+}
+
+#ifdef KAOS_KWIN
+static void offer_formats(void) {
+    uint8_t buf[2048];
+    struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(buf, sizeof(buf));
+    const struct spa_pod *params[2];
+    pw_stream_update_params(stream, params, build_formats(&pb, params));
+}
+#endif
+
 static gboolean start_stream(uint32_t node) {
     static struct spa_hook hook;
-    uint8_t buf[1024];
+    uint8_t buf[2048];
     struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(buf, sizeof(buf));
-    const struct spa_pod *params[1];
+    const struct spa_pod *params[2];
+    int n;
 
     pwl = pw_loop_new(NULL);
     struct pw_context *ctx = pw_context_new(pwl, NULL, 0);
@@ -254,18 +335,9 @@ static gboolean start_stream(uint32_t node) {
     stream = pw_stream_new(core, "kaos-display", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video",
         PW_KEY_MEDIA_CATEGORY, "Capture", PW_KEY_MEDIA_ROLE, "Screen", NULL));
     pw_stream_add_listener(stream, &hook, &stream_events, NULL);
-    params[0] = spa_pod_builder_add_object(&pb, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBx,
-            SPA_VIDEO_FORMAT_RGBA, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA),
-        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&SPA_RECTANGLE(1080, 2340),
-            &SPA_RECTANGLE(1, 1), &SPA_RECTANGLE(8192, 8192)),
-        SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&SPA_FRACTION(0, 1)),
-        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&SPA_FRACTION(60, 1),
-            &SPA_FRACTION(1, 1), &SPA_FRACTION(120, 1)));
+    n = build_formats(&pb, params);
     if (pw_stream_connect(stream, PW_DIRECTION_INPUT, node,
-                          PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS, params, 1) < 0) {
+                          PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS, params, n) < 0) {
         LOG("Can't connect the stream");
         return FALSE;
     }
@@ -277,6 +349,9 @@ static gboolean start_stream(uint32_t node) {
 
 /* ---- touch ---- */
 
+#ifdef KAOS_KWIN
+static void flush_touch(void);
+#else
 static void rd_notify(const char *method, GVariant *args) {
     g_dbus_connection_call(bus, RD, rd_session, RD ".Session", method, args, NULL,
                            G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, NULL, NULL);
@@ -298,6 +373,8 @@ static void flush_touch(void) {
         s->moved = FALSE;
     }
 }
+
+#endif
 
 static gboolean on_touch(gint fd, GIOCondition cond, gpointer data) {
     struct input_event ev[64];
@@ -344,6 +421,7 @@ static void open_touch(void) {
     else g_unix_fd_add(touch_fd, G_IO_IN | G_IO_ERR | G_IO_HUP, on_touch, NULL);
 }
 
+#ifndef KAOS_KWIN
 /* ---- mutter ---- */
 
 static GVariant *call(const char *dest, const char *path, const char *iface, const char *method, GVariant *args) {
@@ -447,3 +525,4 @@ int main(int argc, char **argv) {
     g_main_loop_run(loop);
     return exit_code;
 }
+#endif

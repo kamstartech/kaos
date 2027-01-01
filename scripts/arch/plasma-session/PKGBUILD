@@ -1,0 +1,53 @@
+# Starts Plasma Mobile beside Android and connects its picture and touch to the Kaos app
+pkgname=kaos-plasma-session
+pkgver=2
+pkgrel=6
+pkgdesc="Plasma Mobile beside Android, shown in the Kaos app"
+url="https://github.com/kamstartech/kaos"
+arch=(aarch64)
+license=(custom)
+depends=(glib2 glibc kaos-mesa-kgsl kwin libcap libglvnd libkscreen libpipewire plasma-mobile plasma-workspace wayland)
+conflicts=(kaos-kwin-capture)
+replaces=(kaos-kwin-capture)
+makedepends=(gcc pkgconf plasma-wayland-protocols wayland-protocols)
+options=(!debug)
+# The program only talks to KWin, so compiling needs none of KDE
+_build_needs=(glib2 libglvnd libpipewire wayland "${makedepends[@]}")
+source=(kaos-kwin-capture.c kwin-direct.h kaos-kwin-capture.desktop kaos-kwin.hook kaos-gestures.hook kaos-plasma.service
+        kaos-plasma-stream.service kwin.conf plasma.env plasma-kwin plasma-stream)
+sha256sums=(SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
+# kaos-gnome-capture.c, which this program shares, is in kaos/scripts
+_shared="${KAOS_SCRIPTS:-$startdir/../..}"
+
+build() {
+  local protocols code=() xml name
+  protocols=(
+    /usr/share/plasma-wayland-protocols/fake-input.xml
+    /usr/share/plasma-wayland-protocols/zkde-screencast-unstable-v1.xml
+    /usr/share/wayland-protocols/unstable/xdg-output/xdg-output-unstable-v1.xml
+  )
+  for xml in "${protocols[@]}"; do
+    name="$(basename "$xml" .xml)"
+    wayland-scanner client-header "$xml" "$name-client-protocol.h"
+    wayland-scanner private-code "$xml" "$name.c"
+    code+=("$name.c")
+  done
+  gcc -O3 -Wall -I. -I"$_shared" -o kaos-ui-capture kaos-kwin-capture.c "${code[@]}" \
+    $(pkg-config --cflags --libs libpipewire-0.3 gio-2.0 gio-unix-2.0 wayland-client egl glesv2)
+}
+
+package() {
+  # The name and place that the Kaos app looks for
+  install -Dm755 kaos-ui-capture "$pkgdir/usr/local/bin/kaos-ui-capture"
+  install -Dm644 kaos-kwin-capture.desktop "$pkgdir/usr/share/applications/kaos-kwin-capture.desktop"
+  install -Dm644 kaos-kwin.hook "$pkgdir/usr/share/libalpm/hooks/90-kaos-kwin.hook"
+  install -Dm644 kaos-gestures.hook "$pkgdir/usr/share/libalpm/hooks/90-kaos-gestures.hook"
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" kaos-plasma.service kaos-plasma-stream.service
+  install -Dm644 kwin.conf "$pkgdir/usr/lib/systemd/user/plasma-kwin_wayland.service.d/kaos.conf"
+  install -Dm644 plasma.env "$pkgdir/usr/lib/kaos/plasma.env"
+  install -Dm755 -t "$pkgdir/usr/lib/kaos" plasma-kwin plasma-stream
+  # Started with the system; the Kaos app looks for the second link to see that there is a screen
+  install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants" "$pkgdir/etc/systemd/system"
+  ln -s ../kaos-plasma.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/kaos-plasma.service"
+  ln -s /usr/lib/systemd/system/kaos-plasma.service "$pkgdir/etc/systemd/system/display-manager.service"
+}

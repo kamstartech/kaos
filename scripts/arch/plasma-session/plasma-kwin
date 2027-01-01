@@ -1,0 +1,4 @@
+#!/bin/sh
+# Beside Android KWin draws to a virtual screen, which kaos-ui-capture shows in the Kaos app
+[ -e /etc/kaos-overlay-active ] || exec /usr/bin/kwin_wayland_wrapper --xwayland
+exec /usr/bin/kwin_wayland_wrapper --virtual --width "${KAOS_WIDTH:-1080}" --height "${KAOS_HEIGHT:-2340}" --no-lockscreen --xwayland

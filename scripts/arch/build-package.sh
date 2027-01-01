@@ -72,16 +72,16 @@ fi
 mkdir -p "$OUT" "$CACHE/sources"
 log "Building $PACKAGE with $JOBS jobs..."
 docker run --rm --platform linux/arm64 --cpus "$JOBS" --cpu-shares 256 \
-    -v "$HERE/$PACKAGE:/package:ro" -v "$CACHE/sources:/sources" -v "$OUT:/out" \
+    -v "$HERE/$PACKAGE:/package:ro" -v "$HERE/..:/kaos-scripts:ro" -v "$CACHE/sources:/sources" -v "$OUT:/out" \
     -e JOBS="$JOBS" -e OWNER="$(id -u):$(id -g)" "$BUILDER" /bin/bash -ec '
     trap "chown -R $OWNER /sources /out" EXIT
     cp -r /package /home/builder/package
     mkdir /home/builder/result
     chown -R builder /home/builder /sources
     cd /home/builder/package
-    # Installed here because sudo often fails in the ARM emulator
-    pacman -Syu --noconfirm --needed --asdeps $(. ./PKGBUILD; echo "${depends[@]}" "${makedepends[@]}")
-    runuser -u builder -- env JOBS="$JOBS" SRCDEST=/sources PKGDEST=/home/builder/result MAKEFLAGS="-j$JOBS" makepkg
+    # Installed here because sudo often fails in the ARM emulator; _build_needs is a shorter list than all dependencies
+    pacman -Syu --noconfirm --needed --asdeps $(. ./PKGBUILD; echo ${_build_needs[@]:-"${depends[@]}" "${makedepends[@]}"})
+    runuser -u builder -- env JOBS="$JOBS" KAOS_SCRIPTS=/kaos-scripts SRCDEST=/sources PKGDEST=/home/builder/result MAKEFLAGS="-j$JOBS" makepkg --nodeps
     for file in /home/builder/result/*.pkg.tar.*; do
         pacman -Qip "$file" | grep -E "^(Name|Version|Installed Size)"
         cp "$file" /out/
