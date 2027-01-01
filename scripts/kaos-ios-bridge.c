@@ -9,6 +9,7 @@
  * and 20-byte records to it ('IDTC' finger phase x y; 'IDKY' page usage down).
  * Battery: 40-byte 'IDBT' records on ikernel's battery socket, see send_battery().
  * Sound: a 16-byte 'IDAU' header (rate, channels, bits), then samples; passed on to kaos-audio-bridge.cpp.
+ * Microphone: KAOS_IOS_MIC names iOS's folder; iOS writes to mic-demand.fifo while it listens and reads stereo 16-bit from mic-pcm.fifo.
  * Vibration: ikernel connects to our socket and sends the motor's waveform, 48 kHz mono 16-bit.
  * Kaos side: KFR1 frames to kaos_ui.sock and int32[4] touches on kaos_input.sock, both from
  * kaos-display-bridge.cpp. ikernel only accepts its own user, so this runs as shell too.
@@ -73,6 +74,13 @@
 #ifndef SOUND_PIPE
 #define SOUND_PIPE "/dev/socket/kaos_audio_out"
 #endif
+#ifndef MIC_PIPE
+#define MIC_PIPE "/dev/socket/kaos_audio_mic"
+#endif
+#define MIC_FRAMES 1024      /* 4096 bytes in stereo, so iOS's pipe never holds half a frame */
+#define MIC_PIPE_BYTES 16384 /* 85 ms: the most the sound can lag */
+#define MIC_LEAD_FRAMES 960  /* 20 ms of silence first, to even out the flow */
+#define MIC_QUIET_MS 300     /* iOS asks every few ms while it listens */
 #define SOUND_FRAMES 1024 /* 4096 bytes: the most a pipe takes whole or not at all */
 #ifndef MOTOR_DIR
 #define MOTOR_DIR "/sys/class/leds/vibrator/"
@@ -549,6 +557,53 @@ static void *sound_thread(void *path) {
     return NULL;
 }
 
+/* --- Android's microphone to iOS, only while iOS listens --- */
+static int open_mic_pipe(const char *dir, const char *name) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    int fd = open(path, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) LOG("cannot open %s: %s", path, strerror(errno));
+    return fd;
+}
+
+static bool empty_pipe(int fd) {
+    char old[4096];
+    bool any = false;
+    while (read(fd, old, sizeof old) > 0) any = true;
+    return any;
+}
+
+static void *mic_thread(void *dir) {
+    int asked = open_mic_pipe(dir, "mic-demand.fifo"), to_ios = open_mic_pipe(dir, "mic-pcm.fifo");
+    if (asked < 0 || to_ios < 0) return NULL;
+    fcntl(to_ios, F_SETPIPE_SZ, MIC_PIPE_BYTES);
+    for (;;) {
+        struct pollfd p[2] = {{asked, POLLIN, 0}, {-1, POLLIN, 0}};
+        if (poll(p, 1, -1) <= 0 || !empty_pipe(asked)) continue;
+        int mic = open(MIC_PIPE, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (mic < 0) { LOG("no microphone: %s", strerror(errno)); sleep(1); continue; }
+        LOG("iOS is listening");
+        /* What is left from last time must not be heard; emptying it also makes kaos-audio-bridge open the microphone */
+        empty_pipe(mic);
+        empty_pipe(to_ios);
+        int16_t mono[MIC_FRAMES], stereo[MIC_FRAMES * 2] = {0};
+        write(to_ios, stereo, MIC_LEAD_FRAMES * 4);
+        p[1].fd = mic;
+        for (int64_t last = now_ms(); now_ms() - last <= MIC_QUIET_MS;) {
+            poll(p, 2, 50);
+            if (empty_pipe(asked)) last = now_ms();
+            ssize_t n;
+            while ((n = read(mic, mono, sizeof mono)) > 1) {
+                for (int i = 0; i < n / 2; i++) stereo[i * 2] = stereo[i * 2 + 1] = mono[i];
+                write(to_ios, stereo, n / 2 * 4); /* full: iOS is behind, so drop it */
+            }
+            if (p[1].revents & POLLHUP) { sleep(1); break; } /* kaos-audio-bridge is gone */
+        }
+        close(mic);
+        LOG("iOS stopped listening");
+    }
+}
+
 /* iOS leaves its volume to us: 'IDVL' or 'IDVR' (the last one again) and a level from 0 to 1 */
 static void *volume_thread(void *path) {
     for (;;) {
@@ -715,6 +770,7 @@ int main(int argc, char **argv) {
     become_shell();
     size_buffers(screen_w, screen_h);
     if (argc > 4) start_thread(sound_thread, argv[4]);
+    if (getenv("KAOS_IOS_MIC")) start_thread(mic_thread, getenv("KAOS_IOS_MIC"));
     if (direct && getenv("KAOS_IOS_VOLUME")) start_thread(volume_thread, getenv("KAOS_IOS_VOLUME"));
     if (argc > 5) {
         int fd = motor_time >= 0 && motor_start >= 0 ? listen_for_vibration(argv[5]) : -1;

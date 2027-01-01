@@ -226,8 +226,18 @@ start_ios() {
         env="$env --system-env $v=1"
     done
     if [ -x /system/bin/kaos-audio-bridge ]; then
+        rm -f /dev/socket/kaos_audio_out /dev/socket/kaos_audio_mic
         setsid /system/bin/kaos-audio-bridge > /dev/null 2>&1 < /dev/null &
         add_helper $! kaos-audio-bridge
+    fi
+    # iOS has a microphone only if both pipes are there when it starts; without Android's Java side it is untested
+    rm -f "$IOS_DIR/mic-pcm.fifo" "$IOS_DIR/mic-demand.fifo"
+    if [ -x /system/bin/kaos-audio-bridge ] && android_ui; then
+        n=0; while [ ! -p /dev/socket/kaos_audio_out ] && [ $n -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+        rm -f /dev/socket/kaos_audio_mic
+        for f in "$IOS_DIR/mic-pcm.fifo" "$IOS_DIR/mic-demand.fifo" /dev/socket/kaos_audio_mic; do
+            mkfifo -m 600 "$f" && chown shell:shell "$f"
+        done && export KAOS_IOS_MIC="$IOS_DIR"
     fi
     # Android's own switch for all vibration counts here too
     android_ui && [ "$(settings get system vibrate_on 2>/dev/null)" = 0 ] && vibration="" || vibration=$VIBRATION

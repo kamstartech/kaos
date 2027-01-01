@@ -977,7 +977,7 @@ PHOCEOF
         if pipewire_sound; then
             mkdir -p "$PW_DROPIN"
             cat > "$PW_DROPIN/90-kaos-sound.conf" << 'PWEOF'
-# Written by kaos-service: sound goes to Android through kaos-audio-bridge
+# Written by kaos-service: sound and the microphone go through kaos-audio-bridge to Android
 context.modules = [
     {   name = libpipewire-module-pipe-tunnel
         args = {
@@ -991,6 +991,23 @@ context.modules = [
                 node.name = "kaos-android"
                 node.description = "Android"
                 # PipeWire's own clock; otherwise GNOME's picture drives the sound and stops it
+                node.group = "pipewire.dummy"
+            }
+        }
+        flags = [ ifexists nofail ]
+    }
+    # Android's microphone; opened only while an app records
+    {   name = libpipewire-module-pipe-tunnel
+        args = {
+            tunnel.mode = source
+            pipe.filename = "/dev/socket/kaos_audio_mic"
+            audio.format = S16LE
+            audio.rate = 48000
+            audio.channels = 1
+            audio.position = [ MONO ]
+            stream.props = {
+                node.name = "kaos-android-mic"
+                node.description = "Android microphone"
                 node.group = "pipewire.dummy"
             }
         }
