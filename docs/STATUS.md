@@ -15,36 +15,53 @@ This is the only place that tracks current state. Details live in the linked pag
 | SailfishOS 5.1.0.11 | Lipstick | ✅ Its own systemd and Lipstick, with touch, keyboard, browser, internet, speaker and microphone (2026-12-28). Installed from the app on 2026-12-30: start, picture, touch, keyboard, sound, internet and time zone work, and the microphone recorded 5 seconds of real sound (2027-01-01). Gaps [below](#sailfishos-overlay-gaps) | ✅ Boots and works (2026-12-30, checked by the user with `reboot hybridos,sailfish`). The date is wrong without internet. `droid-bootctl` fails to start. `nfcd` makes `vndservicemanager` crash at every start, which restarts all hardware services: `bluebinder` can then hold up the desktop for a minute before Bluetooth works, and three modem services keep restarting (found 2026-12-31; the fix, a vendor-stability callback in `libgbinder`, is written but not added or tested). Per-feature table in the [tracker](exec-plans/tech-debt-tracker.md) |
 | Ubuntu Touch 24.04-1.7 | Lomiri | ✅ Its own systemd and Lomiri, with touch, keyboard, apps, browser, internet, sound, brightness, notifications and SSH (2026-12-29). Start, Connect and Stop work from the Kaos app. Gaps [below](#ubuntu-touch-overlay-gaps) | ✅ In a separate test copy, `ubuntu-touch-direct` (2026-12-31): Lomiri on libhybris in 46 s, touch, WiFi with internet, sound, vibration, power button, restart, and apps open. Bluetooth sees devices; the modem starts and reads the SIM, calls not tested. Gaps [below](#ubuntu-touch-cold-boot-gaps). The copy installed from the app can't do this yet |
 | iOS 27.2.1 | SpringBoard | ✅ Runs on Android through iDroid's engine, with picture, touch, internet, sound, vibration and microphone. See [Next steps](#next-steps) | ⚠️ Starts from the start menu to its Home Screen, without Android's Java side (2026-12-31). The power button turns the screen off and on; auto-lock works; sleep works (installed 2027-01-01, longest good run 20 minutes); brightness and the volume keys work; sound works through `kaos-ios-services` (starts by itself, confirmed by the user). Internet works by itself over the networks saved in Android (`kaos-ios-wifi`). Touch and vibration work. It still needs Android's lower layer. [Plan](exec-plans/active/ios-direct-start.md) |
+| Arch | Plasma Mobile | ✅ In a test copy, `arch` (2027-01-01): touch, gestures, terminal, sound, internet and microphone. It can't be installed from the app yet. See [Next steps](#next-steps) | ❌ No direct start yet ([plan](exec-plans/active/arch-linux.md)) |
 | Droidian | | | In progress, TRD-043 in the [tracker](exec-plans/tech-debt-tracker.md) |
 
-### Daily-driver comparison (running directly)
+### Comparison: beside Android
+
+Android keeps running, and keeps calls, messages, mobile data and Bluetooth for itself. Put together 2027-01-01 from the notes on this page and that day's tests, not from a new test round.
+
+| | SailfishOS | Ubuntu Touch | Kali | Debian | Arch | iOS |
+|---|---|---|---|---|---|---|
+| Picture, touch | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Internet, sound | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Microphone | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Keyboard | ✅ | ✅ | ✅ | ✅ | ❓ | ❓ |
+| Camera | ❌ | ❌ | ❌ | ❌ | ❌ | ❓ |
+| Install from the app | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Backup in the app | ❓ | ❓ | ❓ failed once, cause fixed | ✅ | ❓ | ❌ |
+| Main problem left | Video untested | Apps aren't isolated from each other | GTK4 apps draw on the CPU | Firefox sometimes crashes | No image to install yet | Swiping isn't smooth |
+
+Only loudness was measured for the microphone, except in iOS, where the user heard a clear recording. Restoring a backup is not tested with a whole system.
+
+### Comparison: directly, without Android
 
 What each system can do as the whole phone, next to Android. Put together 2027-01-01 from the notes linked on this page, not from a new test round.
 
 | | Android | SailfishOS | Ubuntu Touch | Kali | iOS | Debian | Arch |
 |---|---|---|---|---|---|---|---|
 | Starts directly | ✅ | ✅ | ✅ test copy only | ✅ | ✅ | ❌ | ❌ |
-| Touch | ✅ | ✅ | ✅ | ✅ | ✅ | 🔵 | 🔵 |
-| WiFi, internet | ✅ | ✅ | ✅ | ✅ | ✅ | 🔵 | 🔵 |
-| Sound | ✅ | ✅ | ✅ | ❓ | ✅ | 🔵 | 🔵 |
-| Microphone | ✅ | ✅ | ❓ | ❓ | ❌ | 🔵 | 🔵 |
-| Vibration | ✅ | ✅ | ✅ | ❓ | ✅ | ❓ | ❓ |
-| Calls | ✅ | ✅ | ❓ | ❌ | ❌ | ❌ | ❌ |
-| SMS | ✅ | ❓ | ❓ | ❌ | ❌ | ❌ | ❌ |
-| Mobile data | ✅ | ✅ | ❓ | ❌ | ❌ | ❌ | ❌ |
-| Bluetooth | ✅ | 🟡 slow start | 🟡 sees devices | ❓ | ❓ | ❌ | ❌ |
-| Camera | ✅ | ❌ | ❌ | ❌ | ❓ | ❓ | ❓ |
-| Video playback | ✅ | ❌ | ❓ | ❓ | 🟡 YouTube opened, with sound | ❓ | ❓ |
-| Auto-rotate | ✅ | ✅ | ❌ | ❓ | ❓ | ❓ | ❓ |
-| GPS | ✅ | ❓ | ❓ | ❓ | ❓ | ❓ | ❓ |
-| Fingerprint | ✅ | ❌ | ❓ | ❓ | ❓ | ❓ | ❓ |
-| Sleep | ✅ | ❓ | ❓ | ❌ | 🟡 up to 20 minutes | ❓ | ❓ |
+| Touch | ✅ | ✅ | ✅ | ✅ | ✅ | – | – |
+| WiFi, internet | ✅ | ✅ | ✅ | ✅ | ✅ | – | – |
+| Sound | ✅ | ✅ | ✅ | ❓ | ✅ | – | – |
+| Microphone | ✅ | ✅ | ❓ | ❓ | ❌ | – | – |
+| Vibration | ✅ | ✅ | ✅ | ❓ | ✅ | – | – |
+| Calls | ✅ | 🟡 on an older version | ❓ | ❌ | ❌ | – | – |
+| SMS | ✅ | ❓ | ❓ | ❌ | ❌ | – | – |
+| Mobile data | ✅ | 🟡 on an older version | ❓ | ❌ | ❌ | – | – |
+| Bluetooth | ✅ | 🟡 slow start | 🟡 sees devices | ❓ | ❓ | – | – |
+| Camera | ✅ | ❌ | ❌ | ❌ | ❓ | – | – |
+| Video playback | ✅ | ❌ | ❓ | ❓ | 🟡 YouTube opened, with sound | – | – |
+| Auto-rotate | ✅ | ✅ | ❌ | ❓ | ❓ | – | – |
+| GPS | ✅ | ❓ | ❓ | ❓ | ❓ | – | – |
+| Fingerprint | ✅ | ❌ | ❓ | ❓ | ❓ | – | – |
+| Sleep | ✅ | ❓ | ❓ | ❌ | 🟡 up to 20 minutes | – | – |
 | Daily driver | yes | almost | not yet | no | no | no | no |
 
-✅ works, 🟡 partly, ❌ doesn't work or isn't set up, ❓ not tested or not noted, 🔵 works beside Android only.
+Both tables: ✅ works, 🟡 partly, ❌ doesn't work or isn't set up, ❓ not tested or not noted, – doesn't start directly, so nothing to compare.
 
 - Most SailfishOS results are from June and July 2026, on an older version ([feature table](exec-plans/tech-debt-tracker.md#sailfishos-feature-status-at-a-glance)). Calls and mobile data are not retested on 5.1, where three modem services keep restarting.
-- Beside Android, calls, messages and Bluetooth stay in Android for every system.
 - Debian needs Debian 13 first ([plan](exec-plans/active/debian-direct-start.md)); Arch needs its own screen driver for direct starts ([plan](exec-plans/active/arch-linux.md)).
 
 ### Kali overlay gaps
@@ -135,12 +152,14 @@ It runs as a layer over the installed copy, like SailfishOS ([plan](exec-plans/a
 3. **Kali.** Cold boot: the failing services, sleep and the camera service.
 4. **iOS.** Runs beside Android at about 70 s to the Home Screen, drawn by the graphics chip (2026-12-29). The Kaos card is installed: Start, Connect, full-screen picture, sound, vibration and the AI key work. Next: test the side-button wake. Open: swiping isn't smooth yet, and one early start stalled ([plan](exec-plans/active/ios-beside-android.md)).
 5. **Debian.** Cold boot isn't possible yet: Debian 12 is too old for our `phoc`. Plan: move to Debian 13, then add Phosh for cold boots and keep GNOME beside Android ([plan](exec-plans/active/debian-direct-start.md)).
-6. **Arch Linux**, the next new system ([plan](exec-plans/active/arch-linux.md)). A test copy, `arch` (called `arch-bare` until 2027-01-01), starts Plasma Mobile beside Android on its own, in about 12 seconds (2027-01-01), only from Arch's packages plus our Mesa build and `kaos-plasma-session`. Confirmed on the screen: touch, swipe gestures, terminal, sound. About 30 pictures a second while swiping, about 50 with the graphics chip at 520 MHz or more (not switched on). Connect in the app needs Arch's `seatd` until the next app build. Once, the kernel could no longer create network namespaces until the phone restarted; cause unknown (see the plan). Not done: microphone, an image for the app, starting without Android.
+6. **Arch Linux**, the next new system ([plan](exec-plans/active/arch-linux.md)). A test copy, `arch` (called `arch-bare` until 2027-01-01), starts Plasma Mobile beside Android on its own, in about 12 seconds (2027-01-01), only from Arch's packages plus our Mesa build and `kaos-plasma-session`. Confirmed on the screen: touch, swipe gestures, terminal, sound. About 30 pictures a second while swiping, about 50 with the graphics chip at 520 MHz or more (not switched on). Connect in the app needs Arch's `seatd` until the next app build. Once, the kernel could no longer create network namespaces until the phone restarted; cause unknown (see the plan). Not done: an image for the app, starting without Android.
 
 ## Waiting on a build
 
 | Change | State | As of |
 |---|---|---|
+| `PhoshApp` backups redone: new Backups page, a question before anything starts, Cancel, a system can't start while it is backed up or restored and can't be backed up while it runs, and leftover sockets no longer make a backup fail | In the installed app, except the plain + icon; not in a ROM build. A Debian backup (1.3 GB, under 4 minutes) holds as many files as Debian itself. Not tested: restoring, and Kali, whose backup failed before the fix | 2027-01-01 |
+| `kaos-service`: asking for the status no longer deletes the record of a system that is just starting. It then showed as not running, so a backup or a second system was no longer blocked | Pushed to the phone's `/system`, not in a ROM build. Debian started correctly 4 of 4 times under constant status checks | 2027-01-01 |
 | Microphone beside Android in Debian, Kali and Arch: `kaos-service` adds a second PipeWire pipe, read from `kaos-audio-bridge` | Pushed to the phone's `/system`, not in a ROM build. Each system recorded 5 seconds of real sound, and Android closed the microphone afterwards. Only loudness was measured | 2027-01-01 |
 | Microphone in iOS beside Android: `kaos-ios` makes iDroid's two microphone pipes, `kaos-ios-bridge` fills them from `kaos-audio-bridge` while iOS listens | Pushed to the phone's `/system`, not in a ROM build. Works: a Voice Memos recording sounded clear to the user, and Android closed the microphone afterwards. Left off without Android's Java side | 2027-01-01 |
 | Sharing Android's files with a system beside Android: `kaos-files`, `kaos-service`, `PhoshApp`. Off by default; each Linux system has a switch in the app, `share_sdcard=true` in `distros.conf`. The system can also change and delete the files; other apps' private data stays hidden, and Android's apps are told about changes. They appear in `/run/media/defaultuser/Android`, in `/media/phablet/Android` on Ubuntu Touch, and in `~/android_storage` on SailfishOS, where its Gallery looks. Wiping SailfishOS's home folder from inside would delete Android's files too | `kaos-files` and `kaos-service` pushed to the phone's `/system`, not in a ROM build. Saving, reading and deleting tested in Kali, SailfishOS, Ubuntu Touch and Debian; the user saw the photos in SailfishOS's Gallery. The switch is in the installed app but not tried: sharing was turned on in `distros.conf`. iOS not tested | 2026-12-31 |

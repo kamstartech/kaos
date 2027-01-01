@@ -12,7 +12,7 @@ Earlier: 2026-07-14 (TRD-035 resolved: libgbinder was writing the wrong RPC head
 
 ## SailfishOS Feature Status at a Glance
 
-Hardware features are declared in `hybris/droid-configs/sparse/usr/share/csd/settings.d/99-perseus-hw-settings.ini`. The table below maps each CSD feature group to its actual SailfishOS status.
+Hardware features are declared in `hybris/droid-configs/sparse/usr/share/csd/settings.d/99-perseus-hw-settings.ini`. The table below links each CSD feature group to its tracker entry, with results from June and July 2026 on an older SailfishOS version. For the current state, see the comparison tables in [STATUS.md](../STATUS.md#comparison-directly-without-android).
 
 | Feature group | Features | Status | Reference |
 |---------------|----------|--------|-----------|
